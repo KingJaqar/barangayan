@@ -16,7 +16,6 @@ create table public.incident_categories (
   name             text        not null,
   color            text        not null default '#6B7280',
   icon             text,                    -- Ionicons name, e.g. 'bulb-outline'
-  is_trash_related boolean     not null default false,
   created_at       timestamptz not null default now(),
 
   unique (barangay_id, name)

@@ -40,8 +40,6 @@ export interface IncidentCategory {
   id: string;
   barangayId: string;
   name: string;
-  /** Feeds the Trash/Illegal Dumping Mapping Module (Module 9) scoring job. */
-  isTrashRelated: boolean;
   isActive: boolean;
 }
 
@@ -65,27 +63,4 @@ export interface Barangay {
   name: string;
   /** GeoJSON polygon used by the Point-in-Polygon geofencing check on registration. */
   boundary: Polygon | null;
-}
-
-/** A waste collection zone within a barangay — groups streets/puroks for scheduling. */
-export interface WasteZone {
-  id: string;
-  barangayId: string;
-  name: string;
-  description: string | null;
-  isActive: boolean;
-}
-
-/** A recurring waste collection schedule attached to a zone. */
-export interface WasteCollectionSchedule {
-  id: string;
-  barangayId: string;
-  zoneId: string;
-  wasteType: string;
-  dayOfWeek: number;
-  startTime: string;
-  endTime: string;
-  notes: string;
-  isActive: boolean;
-  sortOrder: number;
 }

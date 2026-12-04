@@ -3,23 +3,19 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { ROUTING_PROFILES, planEvacuationRoute, type RoutingGraph } from '@barangayan/shared/src/lib/evacuation-routing';
+import { verifyPilotModeData } from '@barangayan/shared/src/lib/pilot-mode-data';
 import {
   ROUTING_AREA_ID,
   STORE_FILES,
   acceptConditions,
   activatePack,
-  addAvoidance,
-  avoidedEdgeIds,
   localRoutingInputs,
-  nearestEdge,
   openStore,
-  parseAvoidance,
   parseState,
   parseStoredConditions,
-  serializeAvoidance,
   utf8ByteLength,
   verifyPack,
-  type LocalAvoidanceRecord,
+  type LoadedPack,
   type PackFiles,
   type RoutingStorage,
   type StoredConditions,
@@ -36,6 +32,12 @@ const NOW = () => new Date('2026-10-13T08:00:00Z');
 
 const sha256Hex = (text: string) => createHash('sha256').update(text, 'utf8').digest('hex');
 const sha256 = async (text: string) => sha256Hex(text);
+
+const MODE_TEXT = readFileSync(resolve(PACK_DIR, '../source/novelty-mode-pilot.generated.json'), 'utf8');
+const MODE_DIGEST = '4a00451e170f1d311f32a4161d8668e0208c239894b84fdc7d952b6f05778c06';
+const verifyMode = (pack: LoadedPack, text = MODE_TEXT, digest = MODE_DIGEST) =>
+  verifyPilotModeData(text, digest, sha256, pack.graph,
+    pack.manifest.resources.find(resource => resource.path === 'graph.json')?.sha256 ?? '');
 
 /** In-memory storage; `failAfter` throws on the n-th mutating call to simulate a force-stop. */
 class MemoryStorage implements RoutingStorage {
@@ -71,13 +73,6 @@ class MemoryStorage implements RoutingStorage {
         this.files.set(`${to}/${key.slice(from.length + 1)}`, value);
       }
     }
-  }
-  async moveFile(from: string, to: string) {
-    this.mutate();
-    const text = this.files.get(from);
-    if (text === undefined) return;
-    this.files.delete(from);
-    this.files.set(to, text);
   }
   async list(directory: string) {
     const names = new Set<string>();
@@ -157,6 +152,25 @@ async function installed(storage = new MemoryStorage()) {
 }
 
 describe('pack verification (exact bytes, schema, compatibility)', () => {
+  it('checks companion integrity, exact base bytes, and references independently of the legacy manifest', async () => {
+    const checked = await verifyPack(BUNDLED, sha256, ROUTING_AREA_ID);
+    if (!checked.ok) throw new Error('Expected verified legacy pack');
+    expect(await verifyMode(checked.pack)).toMatchObject({ id: 'civic-modes-synthetic-v1' });
+    expect(await verifyMode(checked.pack, MODE_TEXT + ' ')).toBeNull();
+    const data = JSON.parse(MODE_TEXT);
+    for (const value of [
+      { ...data, schemaVersion: 2 },
+      { ...data, graphSha256: 'a'.repeat(64) },
+      { ...data, depthMeters: { bogus: 0 } },
+      { ...data, depthMeters: { [BUNDLED_GRAPH.edges[0].id]: -1 } },
+      { ...data, vehicleAccess: { bogus: { car: 'both', motorcycle_tricycle: 'both' } } },
+      { ...data, entrances: { '00000000-0000-0000-0000-00000000c002': { walking: 'unknown' } } },
+    ]) {
+      const text = JSON.stringify(value);
+      expect(await verifyMode(checked.pack, text, sha256Hex(text))).toBeNull();
+    }
+  });
+
   it('accepts the bundled Ampid I pack', async () => {
     const result = await verifyPack(BUNDLED, sha256, ROUTING_AREA_ID);
     expect(result.ok).toBe(true);
@@ -195,13 +209,8 @@ describe('opening the store', () => {
     expect(again.pack?.graph.version).toBe(BUNDLED_GRAPH.version);
   });
 
-  it('reinstalls a corrupt active pack from the bundle and keeps avoidance and conditions', async () => {
+  it('reinstalls a corrupt active pack from the bundle and keeps verified conditions', async () => {
     const { storage, opened } = await installed();
-    const pack = opened.pack;
-    if (pack === null) throw new Error('no pack');
-    const marked = addAvoidance([], pack.graph, BUNDLED_GRAPH.edges[3].id, 'mark-1', NOW());
-    if (!marked.ok) throw new Error(marked.reason);
-    await storage.writeText(STORE_FILES.avoidance, serializeAvoidance(marked.records));
     const conditions = storedConditions(snapshot({ graphVersion: BUNDLED_GRAPH.version }));
     await storage.writeText(STORE_FILES.conditions, JSON.stringify(conditions));
     const graphPath = `${opened.state.active?.dir}/graph.json`;
@@ -210,7 +219,6 @@ describe('opening the store', () => {
     const repaired = await openStore({ storage, areaId: ROUTING_AREA_ID, bundled: () => BUNDLED, now: NOW });
     expect(repaired.repair).toBe('reinstalled');
     expect(repaired.pack?.graph.version).toBe(BUNDLED_GRAPH.version);
-    expect(repaired.avoidance.map(r => r.id)).toEqual(['mark-1']);
     expect(repaired.conditions?.snapshot.revision).toBe(5);
     expect(storage.files.get(graphPath)).toBe(BUNDLED.graph);
   });
@@ -225,30 +233,24 @@ describe('opening the store', () => {
       state: first.state,
       candidate: newer,
       current: first.pack,
-      avoidance: [],
       conditions: null,
       fetchConditions: () => Promise.reject(new Error('offline')),
       now: NOW,
     });
     expect(upgraded.status).toBe('activated');
     if (upgraded.status !== 'activated') return;
+    expect(await verifyMode(upgraded.pack)).toBeNull();
     expect(upgraded.state.previous?.graphVersion).toBe(BUNDLED_GRAPH.version);
     storage.files.set(`${upgraded.state.active?.dir}/map.json`, 'corrupt');
 
     const opened = await openStore({ storage, areaId: ROUTING_AREA_ID, bundled: () => newerBundleOther(), now: NOW });
     expect(opened.repair).toBe('rolled_back');
     expect(opened.pack?.graph.version).toBe(BUNDLED_GRAPH.version);
+    if (!opened.pack) throw new Error('Expected recovered legacy pack');
+    expect(await verifyMode(opened.pack)).toMatchObject({ id: 'civic-modes-synthetic-v1' });
     expect(opened.state.previous).toBeNull();
   });
 
-  it('sets an unreadable avoidance file aside instead of deleting it', async () => {
-    const { storage } = await installed();
-    storage.files.set(STORE_FILES.avoidance, '{"schemaVersion":1,"records":[{"id":');
-    const opened = await openStore({ storage, areaId: ROUTING_AREA_ID, bundled: () => BUNDLED, now: NOW });
-    expect(opened.avoidanceUnreadable).toBe(true);
-    expect(opened.avoidance).toEqual([]);
-    expect(storage.files.get(`avoidance.unreadable-${NOW().getTime()}.json`)).toContain('"records"');
-  });
 });
 
 /** A bundle that is neither the corrupt active graph nor the previous one. */
@@ -258,16 +260,15 @@ function newerBundleOther(): PackFiles {
 }
 
 describe('graph activation requires mappings for known restrictions', () => {
-  async function upgradeWith(fetchConditions: () => Promise<unknown>, avoidance: LocalAvoidanceRecord[] = [], withConditions = true) {
+  async function upgradeWith(fetchConditions: () => Promise<unknown>) {
     const { storage, opened } = await installed();
-    const conditions = withConditions ? storedConditions(snapshot({ graphVersion: BUNDLED_GRAPH.version, revision: 5 })) : null;
+    const conditions = storedConditions(snapshot({ graphVersion: BUNDLED_GRAPH.version, revision: 5 }));
     const result = await activatePack({
       storage,
       areaId: ROUTING_AREA_ID,
       state: opened.state,
       candidate: nextPack(),
       current: opened.pack,
-      avoidance,
       conditions,
       fetchConditions,
       now: NOW,
@@ -277,7 +278,7 @@ describe('graph activation requires mappings for known restrictions', () => {
 
   it('defers offline, when the area has not activated the candidate, or when a closure is unmapped', async () => {
     const offline = await upgradeWith(() => Promise.reject(new Error('offline')));
-    expect(offline.result).toEqual({ status: 'deferred', reason: 'conditions_unavailable', unresolvedAvoidanceIds: [] });
+    expect(offline.result).toEqual({ status: 'deferred', reason: 'conditions_unavailable' });
     const version = 'ampid-1@2026-11-01#aaaaaaaaaaaa';
     const notActive = await upgradeWith(async () => snapshot({ graphVersion: version, status: 'registered' }));
     expect(notActive.result).toMatchObject({ status: 'deferred', reason: 'graph_not_active' });
@@ -292,36 +293,18 @@ describe('graph activation requires mappings for known restrictions', () => {
     }
   });
 
-  it('activates with mapped closures, remaps avoidance by source reference and keeps the previous pack', async () => {
+  it('activates with mapped closures and keeps the previous pack', async () => {
     const renamed = BUNDLED_GRAPH.edges[0].id;
-    const { opened: base } = await installed();
-    if (base.pack === null) throw new Error('no pack');
-    const mark = addAvoidance([], base.pack.graph, renamed, 'mark-1', NOW());
-    if (!mark.ok) throw new Error(mark.reason);
     const version = 'ampid-1@2026-11-01#aaaaaaaaaaaa';
-    const { storage, result } = await upgradeWith(async () => snapshot({ graphVersion: version, revision: 6, closedEdgeIds: [`${renamed}-v2`] }), mark.records);
+    const { storage, result } = await upgradeWith(async () => snapshot({ graphVersion: version, revision: 6, closedEdgeIds: [`${renamed}-v2`] }));
     expect(result.status).toBe('activated');
     if (result.status !== 'activated') return;
     expect(result.state.active?.graphVersion).toBe(version);
     expect(result.state.previous?.graphVersion).toBe(BUNDLED_GRAPH.version);
-    expect(avoidedEdgeIds(result.avoidance)).toEqual([`${renamed}-v2`]);
-    expect(parseAvoidance(storage.files.get(STORE_FILES.avoidance) ?? null)?.[0].graphVersion).toBe(version);
     expect(parseStoredConditions(storage.files.get(STORE_FILES.conditions) ?? null)?.snapshot.revision).toBe(6);
     expect(await storage.list(STORE_FILES.packs)).toHaveLength(2);
   });
 
-  it('defers when a local avoidance mark cannot be mapped', async () => {
-    const { opened: base } = await installed();
-    if (base.pack === null) throw new Error('no pack');
-    const mark = addAvoidance([], base.pack.graph, BUNDLED_GRAPH.edges[0].id, 'mark-1', NOW());
-    if (!mark.ok) throw new Error(mark.reason);
-    const orphan: LocalAvoidanceRecord = {
-      ...mark.records[0],
-      edges: [{ ...mark.records[0].edges[0], sourceRef: 'osm:way/1/1-2' }],
-    };
-    const { result } = await upgradeWith(async () => snapshot({ graphVersion: 'ampid-1@2026-11-01#aaaaaaaaaaaa' }), [orphan]);
-    expect(result).toEqual({ status: 'deferred', reason: 'avoidance_unresolved', unresolvedAvoidanceIds: ['mark-1'] });
-  });
 });
 
 describe('staged files are verified as stored', () => {
@@ -335,7 +318,6 @@ describe('staged files are verified as stored', () => {
       state: opened.state,
       candidate: nextPack(),
       current: opened.pack,
-      avoidance: [],
       conditions: null,
       fetchConditions: () => Promise.reject(new Error('not needed')),
       now: NOW,
@@ -349,8 +331,7 @@ describe('staged files are verified as stored', () => {
 });
 
 describe('interrupted activation recovers deterministically', () => {
-  it('a crash after any write leaves either the old or the new pack active, with matching avoidance', async () => {
-    const renamed = BUNDLED_GRAPH.edges[0].id;
+  it('a crash after any write leaves either the old or the new pack active with matching verified conditions', async () => {
     const version = 'ampid-1@2026-11-01#aaaaaaaaaaaa';
     const candidate = nextPack();
     let sawOld = false;
@@ -358,9 +339,6 @@ describe('interrupted activation recovers deterministically', () => {
     for (let crashAfter = 0; crashAfter < 40; crashAfter++) {
       const { storage, opened } = await installed();
       if (opened.pack === null) throw new Error('no pack');
-      const mark = addAvoidance([], opened.pack.graph, renamed, 'mark-1', NOW());
-      if (!mark.ok) throw new Error(mark.reason);
-      await storage.writeText(STORE_FILES.avoidance, serializeAvoidance(mark.records));
       const conditions = storedConditions(snapshot({ graphVersion: BUNDLED_GRAPH.version }));
       await storage.writeText(STORE_FILES.conditions, JSON.stringify(conditions));
       storage.mutations = 0;
@@ -371,7 +349,6 @@ describe('interrupted activation recovers deterministically', () => {
         state: opened.state,
         candidate,
         current: opened.pack,
-        avoidance: mark.records,
         conditions,
         fetchConditions: async () => snapshot({ graphVersion: version, revision: 6 }),
         now: NOW,
@@ -383,11 +360,8 @@ describe('interrupted activation recovers deterministically', () => {
       const active = reopened.pack?.graph.version;
       expect(reopened.state.journal).toBeNull();
       expect([...storage.files.keys()].some(key => key.startsWith('staging/') || key.endsWith('.next.json'))).toBe(false);
-      expect(reopened.unresolvedAvoidanceIds).toEqual([]);
-      expect(reopened.avoidance.every(record => record.graphVersion === active)).toBe(true);
       if (active === version) {
         sawNew = true;
-        expect(avoidedEdgeIds(reopened.avoidance)).toEqual([`${renamed}-v2`]);
         expect(reopened.conditions?.snapshot.graphVersion).toBe(version);
       } else {
         sawOld = true;
@@ -401,17 +375,23 @@ describe('interrupted activation recovers deterministically', () => {
   });
 });
 
-describe('conditions and avoidance in local routing', () => {
+describe('conditions in local routing', () => {
   it('never lets an older or malformed response replace stored conditions', () => {
     const stored = storedConditions(snapshot({ graphVersion: BUNDLED_GRAPH.version, revision: 7 }));
     expect(acceptConditions(stored, snapshot({ graphVersion: BUNDLED_GRAPH.version, revision: 6 }), ROUTING_AREA_ID, BUNDLED_GRAPH.version, NOW())).toEqual({ ok: false, reason: 'older' });
     expect(acceptConditions(stored, { schemaVersion: 1 }, ROUTING_AREA_ID, BUNDLED_GRAPH.version, NOW())).toEqual({ ok: false, reason: 'invalid' });
     expect(acceptConditions(stored, snapshot({ graphVersion: 'ampid-1@2026-11-01#aaaaaaaaaaaa' }), ROUTING_AREA_ID, BUNDLED_GRAPH.version, NOW())).toEqual({ ok: false, reason: 'other_graph' });
+    const correct = snapshot({ graphVersion: BUNDLED_GRAPH.version, revision: 7 });
+    expect(acceptConditions(stored, { ...correct, activeGraphVersion: 'other' }, ROUTING_AREA_ID, BUNDLED_GRAPH.version, NOW(), true))
+      .toEqual({ ok: false, reason: 'other_graph' });
+    expect(acceptConditions(stored, { ...correct, generatedAt: '2026-12-02T00:00:00Z' }, ROUTING_AREA_ID, BUNDLED_GRAPH.version, NOW(), true).ok).toBe(true);
+    const conflicting = snapshot({ graphVersion: BUNDLED_GRAPH.version, revision: 7, closures: true, closedEdgeIds: null });
+    expect(acceptConditions(stored, conflicting, ROUTING_AREA_ID, BUNDLED_GRAPH.version, NOW(), true)).toEqual({ ok: false, reason: 'conflict' });
     const same = acceptConditions(stored, snapshot({ graphVersion: BUNDLED_GRAPH.version, revision: 7 }), ROUTING_AREA_ID, BUNDLED_GRAPH.version, NOW());
     expect(same.ok).toBe(true);
   });
 
-  it('routes on the installed pack with stored closures and local avoidance, never on an unactivated graph', async () => {
+  it('routes on the installed pack with stored closures, never on an unactivated graph', async () => {
     const { opened } = await installed();
     const pack = opened.pack;
     if (pack === null) throw new Error('no pack');
@@ -420,43 +400,26 @@ describe('conditions and avoidance in local routing', () => {
     expect(localRoutingInputs(pack.graph, notActive.snapshot)).toEqual({ ok: false, problem: 'graph_not_active' });
 
     const origin = { lat: BUNDLED_GRAPH.nodes[11].lat, lng: BUNDLED_GRAPH.nodes[11].lng, accuracyMeters: 5, revision: 1 };
-    const plan = (closed: string[], avoid: string[]) => {
+    const plan = (closed: string[]) => {
       const inputs = localRoutingInputs(pack.graph, storedConditions(snapshot({ graphVersion: BUNDLED_GRAPH.version, closedEdgeIds: closed })).snapshot);
       if (!inputs.ok) throw new Error(inputs.problem);
       return planEvacuationRoute({
         graph: pack.graph,
         conditions: inputs.conditions,
         centers: inputs.centers,
-        request: { origin, originEdgeId: null, centerId: CENTER_A, avoidEdgeIds: avoid },
+        request: { origin, originEdgeId: null, centerId: CENTER_A, avoidEdgeIds: [] },
         profile: ROUTING_PROFILES['ampid-fine'],
       });
     };
-    const open = plan([], []);
+    const open = plan([]);
     if (open.status === 'attachment_ambiguous') throw new Error('fixture origin is ambiguous');
     expect(open.status).toBe('ok');
     if (open.status !== 'ok') return;
     expect(open.best.centerId).toBe(CENTER_A);
     const used = open.best.edgeIds[open.best.edgeIds.length - 1];
-    for (const result of [plan([used], []), plan([], [used])]) {
-      if (result.status === 'ok') expect(result.best.edgeIds).not.toContain(used);
-      else expect(result.status).toBe('no_route_within_coverage');
-    }
+    const result = plan([used]);
+    if (result.status === 'ok') expect(result.best.edgeIds).not.toContain(used);
+    else expect(result.status).toBe('no_route_within_coverage');
   });
 
-  it('picks the tapped segment and refuses duplicate marks', async () => {
-    const { opened } = await installed();
-    const pack = opened.pack;
-    if (pack === null) throw new Error('no pack');
-    const edge = BUNDLED_GRAPH.edges[5];
-    const [lng, lat] = edge.geometry[0];
-    const picked = nearestEdge(pack.graph, { lat, lng });
-    expect(picked).not.toBeNull();
-    expect(nearestEdge(pack.graph, { lat: 14.0, lng: 121.0 })).toBeNull();
-    const first = addAvoidance([], pack.graph, edge.id, 'a', NOW());
-    expect(first.ok).toBe(true);
-    if (!first.ok) return;
-    expect(addAvoidance(first.records, pack.graph, edge.id, 'b', NOW())).toEqual({ ok: false, reason: 'already_marked' });
-    expect(addAvoidance(first.records, pack.graph, 'nope', 'b', NOW())).toEqual({ ok: false, reason: 'unknown_segment' });
-    expect(parseAvoidance(serializeAvoidance(first.records))).toEqual(first.records);
-  });
 });

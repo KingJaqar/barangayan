@@ -2,7 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { describeConnectedFailure, type ConnectedRouteFailure } from '@barangayan/shared/src/lib/connected-route-client';
 import type { AttachmentCandidate } from '@barangayan/shared/src/lib/evacuation-routing';
 import { useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, View, type ViewStyle } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View, type ViewStyle } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
 import { Spacing } from '@/constants/theme';
@@ -29,6 +29,7 @@ const PROBLEM_TEXT: Record<LocalConditionsProblem, string> = {
   graph_not_active: 'The barangay has not activated this map version yet, so routes are not available.',
   closures_unmapped: 'A verified road closure is not matched to this map yet, so routes are paused for safety.',
   snapshot_outdated: 'Saved road conditions are out of date. Connect to refresh them.',
+  mode_pack_incompatible: 'The pilot road and depth data do not match this map. Install the matching pilot data to calculate routes.',
 };
 
 const DEFERRAL_TEXT: Record<ActivationDeferral, string> = {
@@ -36,19 +37,18 @@ const DEFERRAL_TEXT: Record<ActivationDeferral, string> = {
   graph_not_active: 'the barangay has not activated it yet',
   snapshot_outdated: 'road conditions must be refreshed first',
   closures_unmapped: 'a verified closure is not matched to it yet',
-  avoidance_unresolved: 'one of your blocked roads does not match it; review your blocked roads',
 };
 
-function routeMessage(route: LocalRouteState): { text: string; tone: 'info' | 'warning'; busy?: boolean } | null {
+function routeMessage(route: LocalRouteState, travelModeLabel?: string): { text: string; tone: 'info' | 'warning'; busy?: boolean } | null {
   switch (route.status) {
     case 'idle':
       return null;
     case 'computing':
-      return { text: 'Calculating walking route on this phone…', tone: 'info', busy: true };
+      return { text: travelModeLabel ? `Calculating routes for ${travelModeLabel}…` : 'Calculating walking route on this phone…', tone: 'info', busy: true };
     case 'unavailable':
       return { text: PROBLEM_TEXT[route.problem], tone: 'warning' };
     case 'failed':
-      return { text: 'Walking route could not be calculated. Reopen Centers to retry.', tone: 'warning' };
+      return { text: travelModeLabel ? 'The route could not be calculated. Reopen Centers to retry.' : 'Walking route could not be calculated. Reopen Centers to retry.', tone: 'warning' };
     case 'done':
       break;
   }
@@ -56,20 +56,26 @@ function routeMessage(route: LocalRouteState): { text: string; tone: 'info' | 'w
   switch (result.status) {
     case 'ok':
       return result.warnings.some(w => w.code === 'unknown_center_availability')
-        ? { text: 'No center is confirmed open on a safe route, so this one has unconfirmed availability.', tone: 'warning' }
+        ? { text: travelModeLabel ? 'This center’s availability is unconfirmed. Check before leaving.' : 'No center is confirmed open on a safe route, so this one has unconfirmed availability.', tone: 'warning' }
         : null;
     case 'attachment_ambiguous':
       return { text: 'Several streets are near your location. Choose the one you are on:', tone: 'info' };
     case 'outside_coverage':
-      return { text: 'You are outside the Ampid I route area. Walking routes are only available inside Ampid I.', tone: 'warning' };
+      return { text: travelModeLabel ? 'You are outside the Ampid I route area.' : 'You are outside the Ampid I route area. Walking routes are only available inside Ampid I.', tone: 'warning' };
     case 'no_nearby_path':
-      return { text: 'No walkable street is within 50 m of your location.', tone: 'warning' };
-    case 'no_route_within_coverage':
-      return { text: 'No open walking route reaches this center. Closures or your blocked roads cut it off.', tone: 'warning' };
+      return { text: travelModeLabel ? `No eligible street for ${travelModeLabel} is within 50 m of your location.` : 'No walkable street is within 50 m of your location.', tone: 'warning' };
+    case 'no_route_within_coverage': {
+      const modeRoute = travelModeLabel ? `route for ${travelModeLabel}` : 'walking route';
+      return { text: result.warnings.some(w => w.code === 'unknown_segment_depth')
+        ? `No eligible ${modeRoute} reaches this center. Roads without a depth reading are excluded.`
+        : `No open ${modeRoute} reaches this center. Road restrictions may cut it off.`, tone: 'warning' };
+    }
     case 'center_unavailable':
-      return { text: 'This center cannot be routed to: it is unavailable or its entrance is not reviewed yet.', tone: 'warning' };
+      return { text: result.warnings.some(w => w.code === 'mode_entrance_missing')
+        ? `This center has no matching pilot entrance for ${travelModeLabel ?? 'Walking'}.`
+        : 'This center cannot be routed to: it is unavailable or its entrance is not reviewed yet.', tone: 'warning' };
     case 'restrictions_unmapped':
-      return { text: 'Some blocked roads do not match the installed map. Review your blocked roads.', tone: 'warning' };
+      return { text: 'Some road restrictions do not match the installed map. Connect to refresh road conditions.', tone: 'warning' };
     case 'invalid_origin':
       return { text: 'Your location could not be used for routing. Try locating again.', tone: 'warning' };
     case 'invalid_conditions':
@@ -87,24 +93,30 @@ function routeMessage(route: LocalRouteState): { text: string; tone: 'info' | 'w
 export function OfflineRouteCard({
   routing,
   route,
-  mode,
+  routeSource,
+  travelModeLabel,
+  unavailableMode,
   connectedFailure,
   connectedPending,
   now,
   onChooseSegment,
   compact = false,
+  maxDetailsHeight,
   dense = false,
   style,
 }: {
   routing: OfflineRoutingState;
   route: LocalRouteState;
-  mode: RouteMode;
+  routeSource: RouteMode;
+  travelModeLabel?: string;
+  unavailableMode?: string;
   connectedFailure: ConnectedRouteFailure | null;
   connectedPending: boolean;
   now: number;
   onChooseSegment: (candidate: AttachmentCandidate) => void;
   /** Over the map: one summary line that expands on tap, so the card does not hide the route. */
   compact?: boolean;
+  maxDetailsHeight?: number;
   /** List layout: keep all details visible with tighter spacing and typography. */
   dense?: boolean;
   style?: ViewStyle;
@@ -137,15 +149,15 @@ export function OfflineRouteCard({
       lines.push({ text: `Road closures checked ${formatAge(now - lastCheck)}.`, tone: 'info' });
     }
     if (routing.pendingUpdate) lines.push({ text: `A newer map is waiting: ${DEFERRAL_TEXT[routing.pendingUpdate.reason]}.`, tone: 'warning' });
-    if (routing.unresolvedAvoidanceIds.length > 0) lines.push({ text: 'Some saved blocked roads do not match this map. Review your blocked roads before routing.', tone: 'warning' });
-    if (routing.avoidanceUnreadable) lines.push({ text: 'Your saved blocked roads could not be read and were set aside.', tone: 'warning' });
   }
-  const message = routeMessage(route);
+  const message = unavailableMode
+    ? { text: `${unavailableMode} routes are unavailable. The current map lacks verified vehicle access and flood-depth data.`, tone: 'warning' as const, busy: false }
+    : routeMessage(route, travelModeLabel);
   // Mode and route-service status (plan section 4): connected routes use the service's current
   // conditions; after a failure the labelled local route stays until a request succeeds again.
   let modeLine: { text: string; tone: 'info' | 'warning' } | null = null;
   if (routing.pack !== null) {
-    if (mode === 'connected') {
+    if (routeSource === 'connected') {
       modeLine = { text: 'Route calculated by the Barangayan route service with current road conditions.', tone: 'info' };
     } else if (connectedFailure !== null) {
       modeLine = { text: `${describeConnectedFailure(connectedFailure)} Showing the route calculated on this phone.`, tone: 'warning' };
@@ -164,7 +176,7 @@ export function OfflineRouteCard({
         : 'it is safer';
     lines.push({ text: `The recommended route is ${extra} m longer than the shortest open route because ${reason}.`, tone: 'info' });
   }
-  const candidates = route.status === 'done' && route.result.status === 'attachment_ambiguous' ? route.result.candidates : [];
+  const candidates = !unavailableMode && route.status === 'done' && route.result.status === 'attachment_ambiguous' ? route.result.candidates : [];
   const osmDate = routing.pack?.manifest.osmBaseTimestamp?.slice(0, 10);
   const conditionsWarning = lines.some(line => line.tone === 'warning');
 
@@ -178,7 +190,7 @@ export function OfflineRouteCard({
       {lines.length > 0 ? <Ionicons accessible accessibilityLabel={conditionsWarning ? 'Road conditions need attention' : 'Road conditions checked'} name={conditionsWarning ? 'cloud-offline-outline' : 'cloud-done-outline'} size={16} color={conditionsWarning ? theme.resident.danger : theme.resident.accentText} /> : null}
       {message?.busy || connectedPending ? <ActivityIndicator accessibilityLabel="Checking route" size="small" color={theme.resident.accentText} /> : message ? <Ionicons accessible accessibilityLabel={message.text} name={message.tone === 'warning' ? 'alert-circle-outline' : 'walk-outline'} size={16} color={message.tone === 'warning' ? theme.resident.danger : theme.resident.accentText} /> : null}
     </View>
-    <ThemedText type="smallBold" style={open ? styles.text : styles.statusTitle}>Routing status</ThemedText>
+    <ThemedText type="smallBold" numberOfLines={1} style={open ? styles.text : styles.statusTitle}>Routing status</ThemedText>
     <View style={styles.statusAction}>
       <ThemedText type="smallBold" style={{ color: theme.resident.accentText }}>{open ? 'Hide' : 'Show'}</ThemedText>
       <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={16} color={theme.resident.accentText} />
@@ -187,6 +199,7 @@ export function OfflineRouteCard({
   if (compact && !expanded && candidates.length === 0) {
     return <View accessibilityLiveRegion="polite" style={[styles.card, styles.compactCard, { backgroundColor: theme.resident.card, borderColor: theme.resident.border }, style]}>
       {statusToggle(false)}
+      {(travelModeLabel || unavailableMode) && message ? <ThemedText type="small" accessibilityLiveRegion="polite">{message.text}</ThemedText> : null}
     </View>;
   }
   // The list keeps warning text readable even when informational details collapse.
@@ -209,11 +222,7 @@ export function OfflineRouteCard({
     </View>;
   }
 
-  return (
-    <View
-      accessibilityLiveRegion="polite"
-      style={[styles.card, dense && styles.denseCard, compact && styles.mapDetailsCard, { backgroundColor: theme.resident.card, borderColor: theme.resident.border }, style]}>
-      {compact && candidates.length === 0 ? statusToggle(true) : null}
+  const details = <>
       {lines.map(line => (
         <View key={line.text} style={[styles.row, dense && styles.denseRow, compact && styles.mapDetailRow, compact && { backgroundColor: line.tone === 'warning' ? theme.resident.dangerSoft : theme.resident.surface }]}>
           <Ionicons name={line.tone === 'info' ? 'cloud-done-outline' : 'cloud-offline-outline'} size={16} color={line.tone === 'info' ? theme.resident.accentText : theme.resident.danger} />
@@ -254,6 +263,19 @@ export function OfflineRouteCard({
           Offline map{osmDate ? ` (${osmDate})` : ''} · {routing.pack.manifest.attribution}
         </ThemedText>
       ) : null}
+  </>;
+
+  return (
+    <View
+      accessibilityLiveRegion="polite"
+      style={[styles.card, dense && styles.denseCard, compact && styles.mapDetailsCard, { backgroundColor: theme.resident.card, borderColor: theme.resident.border }, style]}>
+      {compact && candidates.length === 0 ? statusToggle(true) : null}
+      {compact ? (
+        <ScrollView nestedScrollEnabled keyboardShouldPersistTaps="handled" style={{ maxHeight: maxDetailsHeight }}
+          contentContainerStyle={styles.mapDetailsContent}>
+          {details}
+        </ScrollView>
+      ) : details}
       {dense && candidates.length === 0 ? (
         <Pressable
           accessibilityRole="button"
@@ -279,6 +301,7 @@ const styles = StyleSheet.create({
   statusIndicators: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: Spacing.one, padding: Spacing.one, borderRadius: 12, flexShrink: 0 },
   statusAction: { flexDirection: 'row', alignItems: 'center', gap: Spacing.one, flexShrink: 0 },
   mapDetailsCard: { paddingHorizontal: Spacing.two, paddingVertical: Spacing.two, gap: Spacing.one },
+  mapDetailsContent: { gap: Spacing.one },
   mapDetailRow: { alignItems: 'flex-start', padding: Spacing.two, borderRadius: 12, gap: Spacing.two },
   denseCard: {
     paddingHorizontal: 12,

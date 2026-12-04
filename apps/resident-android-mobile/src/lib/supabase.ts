@@ -1,4 +1,5 @@
 import './native-pkce-crypto';
+import './walking-pilot';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createSupabaseClient } from '@barangayan/shared';
 import { PasswordRecoveryFlow } from './password-recovery';

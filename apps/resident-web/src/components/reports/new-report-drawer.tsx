@@ -39,15 +39,13 @@ function ReportFormContent({ onClose, onSubmitted }: { onClose: () => void; onSu
         const { data: profile, error: profileError } = await client.from('profiles')
           .select('barangay_id').eq('id', user.id).single();
         if (profileError || !profile) throw profileError ?? new Error('Missing profile');
-        const [categories, zones, barangay] = await Promise.all([
-          client.from('incident_categories').select('id, name, color, is_trash_related, icon').order('name'),
-          client.from('waste_zones').select('id, name').eq('barangay_id', profile.barangay_id).order('name'),
+        const [categories, barangay] = await Promise.all([
+          client.from('incident_categories').select('id, name, color, icon').order('name'),
           client.from('barangays').select('boundary').eq('id', profile.barangay_id).single(),
         ]);
-        if (categories.error || zones.error || barangay.error) throw new Error('Unable to load report form');
+        if (categories.error || barangay.error) throw new Error('Unable to load report form');
         if (active) setData({
           categories: categories.data ?? [],
-          zones: zones.data ?? [],
           barangayId: profile.barangay_id,
           boundary: withBoundaryFallback((barangay.data?.boundary as Polygon | MultiPolygon | null) ?? null),
         });

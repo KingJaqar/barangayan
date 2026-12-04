@@ -53,12 +53,6 @@ begin
    raise exception 'incident_category_not_in_barangay' using errcode='23514';
   end if;
  end if;
- if new.zone_id is not null and (tg_op='INSERT' or new.zone_id is distinct from old.zone_id) then
-  if not exists(select 1 from public.waste_zones z where z.id=new.zone_id and z.barangay_id=new.barangay_id
-                and z.is_active and z.deleted_at is null) then
-   raise exception 'incident_zone_not_in_barangay' using errcode='23514';
-  end if;
- end if;
 
  if v_admin then return new; end if;
 
@@ -377,11 +371,6 @@ revoke all on function public.handle_household_member_updated_at() from public,a
 revoke all on function public.handle_new_user() from public,anon,authenticated;
 revoke all on function public.prevent_verification_field_update() from public,anon,authenticated;
 revoke all on function public.sync_barangay_official() from public,anon,authenticated;
-
--- Scheduled maintenance only (pg_cron runs as the owner): any session could previously
--- trigger a full recomputation of every barangay's waste-zone scores.
-revoke all on function public.recompute_waste_zone_scores() from public,anon,authenticated;
-grant execute on function public.recompute_waste_zone_scores() to service_role;
 
 notify pgrst,'reload schema';
 commit;

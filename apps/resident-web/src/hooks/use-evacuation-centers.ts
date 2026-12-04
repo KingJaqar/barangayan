@@ -70,7 +70,7 @@ export function useEvacuationCenters(options: { barangayId: string | null; userP
 
   const centers: EvacuationCenterWithDistance[] = userPosition ? sortByDistanceFrom(userPosition, parsedCenters) : parsedCenters;
 
-  const markers: MapMarker[] = centers.map((c) => ({ id: c.id, position: c.position, kind: 'evacuation', label: c.name }));
+  const markers: MapMarker[] = centers.map((c) => ({ id: c.id, position: c.position, kind: 'evacuation', label: c.name, color: c.pin_color }));
 
   return {
     centers,

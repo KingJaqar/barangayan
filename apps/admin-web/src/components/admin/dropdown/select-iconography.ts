@@ -3,10 +3,10 @@ import {
   BookOpen, BriefcaseBusiness, Building2, CalendarDays, CircleCheck, CircleHelp,
   CircleMinus, CircleX, ClipboardCheck, ClipboardList, Clock, Coins, Copy,
   DoorClosed, DoorOpen, Droplet, FileCheck, FileText, FileX, Flame, Glasses,
-  GraduationCap, HandCoins, Hash, Heart, House, IdCard, Info, Landmark, Leaf, Mail,
+  GraduationCap, HandCoins, Hash, Heart, House, IdCard, Info, Landmark, Mail,
   MapPin, Mars, Megaphone, Package, PenLine, Phone, Pill, QrCode, ReceiptText,
-  Recycle, RotateCcw, Rows3, Scissors, Search, Shield, ShieldCheck, ShieldUser,
-  SmilePlus, SquareCheck, Stethoscope, Store, Syringe, Tag, Trash2,
+  RotateCcw, Rows3, Scissors, Search, Shield, ShieldCheck, ShieldUser,
+  SmilePlus, SquareCheck, Stethoscope, Store, Syringe, Tag,
   TriangleAlert, UserCheck, UserRound, UserRoundCog, Users, Venus,
   VenusAndMars, Wallet, type LucideIcon,
 } from 'lucide-react';
@@ -18,7 +18,7 @@ export const SELECT_FIELD_ICONS = {
   status: Activity, page: Rows3, sort: ArrowDownWideNarrow, payment: Wallet,
   sex: VenusAndMars, employment: BriefcaseBusiness, health: Stethoscope,
   announcement: Megaphone, faq: CircleHelp, hub: Shield, availability: Building2,
-  waste: Trash2, zone: MapPin, center: Building2, id: IdCard, idPresence: IdCard,
+  center: Building2, id: IdCard, idPresence: IdCard,
   officialRole: BadgeCheck, relation: Users, memberRole: House,
   workflow: ClipboardList, pwd: Accessibility, boolean: CircleHelp, qrIcon: QrCode,
 };
@@ -69,7 +69,6 @@ export const SELECT_OPTION_ICONS: Partial<Record<AdminSelectKind, Readonly<Recor
   faq: { general: CircleHelp, services: FileText, emergency: TriangleAlert, health: Heart, billing: ReceiptText, account: UserRound },
   hub: { guidelines: BookOpen, hotlines: Phone },
   availability: { available: DoorOpen, unavailable: DoorClosed, unknown: CircleHelp },
-  waste: { biodegradable: Leaf, recyclable: Recycle, residual: Trash2, special: TriangleAlert, bulk: Package },
   idPresence: { with_id: FileCheck, without_id: FileX },
   officialRole: {
     admin: ShieldUser, staff: UserRoundCog, barangay_captain: Landmark,

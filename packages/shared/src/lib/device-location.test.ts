@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   DeviceLocationController,
+  ANDROID_LOCATION_ACQUISITION_TIMEOUT_MS,
   LOCATION_ACQUISITION_TIMEOUT_MS,
   LOCATION_SLOW_AFTER_MS,
   assessLocationFix,
@@ -35,13 +36,14 @@ function fakeAdapter(options: {
   afterRequest?: LocationPermission;
   services?: boolean;
   availability?: 'ok' | 'unsupported' | 'insecure-context';
-  lastKnown?: LocationFix | null;
+  lastKnown?: LocationFix | null | (() => Promise<LocationFix | null>);
   deferWatch?: boolean;
   watchThrows?: boolean;
 } = {}) {
   let permission = options.permission ?? granted;
   const watchers: { onFix: (f: LocationFix) => void; onError: (e: LocationWatchError) => void; stopped: boolean }[] = [];
   let resolveWatch: (() => void) | null = null;
+  const lastKnown = options.lastKnown;
   const requestPermission = vi.fn(async () => {
     permission = options.afterRequest ?? permission;
     return permission;
@@ -63,7 +65,7 @@ function fakeAdapter(options: {
         resolveWatch = () => resolve(stop);
       });
     },
-    lastKnown: async () => options.lastKnown ?? null,
+    lastKnown: typeof lastKnown === 'function' ? lastKnown : lastKnown === undefined ? undefined : async () => lastKnown,
   };
   return {
     adapter,
@@ -237,6 +239,17 @@ describe('DeviceLocationController', () => {
     expect(controller.getState()).toMatchObject({ status: 'locating', origin: null, pending: null });
   });
 
+  it('can stop before the permission check finishes', async () => {
+    const fake = fakeAdapter();
+    const controller = new DeviceLocationController(fake.adapter);
+    const started = controller.start('explicit');
+    expect(controller.getState().status).toBe('requesting-permission');
+    controller.cancel();
+    await started;
+    expect(controller.getState()).toMatchObject({ status: 'idle', activeRequestId: null });
+    expect(fake.watchers).toHaveLength(0);
+  });
+
   it('removes a subscription that initializes after cancellation', async () => {
     const fake = fakeAdapter({ deferWatch: true });
     const controller = new DeviceLocationController(fake.adapter);
@@ -275,17 +288,51 @@ describe('DeviceLocationController', () => {
     expect(fake.watchers[0].stopped).toBe(true);
   });
 
-  it('offers a last-known fix after timeout only for confirmation', async () => {
+  it('offers a cached fix promptly and requires confirmation while the live watch runs', async () => {
     const fake = fakeAdapter({ lastKnown: fix({ accuracyMeters: 10, source: 'current' }) });
     const controller = new DeviceLocationController(fake.adapter);
     await controller.start('auto');
-    vi.advanceTimersByTime(LOCATION_ACQUISITION_TIMEOUT_MS);
-    await flush();
     const state = controller.getState();
     expect(state.status).toBe('confirmation-required');
     expect(state.origin).toBeNull();
     expect(state.pending?.fix.source).toBe('last-known');
     expect(state.pending?.concerns).toContain('last-known');
+    expect(fake.watchers[0].stopped).toBe(false);
+
+    fake.watchers[0].onFix(fix());
+    expect(controller.getState()).toMatchObject({ status: 'ready', origin: { fixSource: 'current' }, pending: null });
+    expect(fake.watchers[0].stopped).toBe(true);
+  });
+
+  it('ends the Android search on time when the cache lookup stalls', async () => {
+    let completeCache: ((fix: LocationFix) => void) | undefined;
+    const fake = fakeAdapter({
+      lastKnown: () => new Promise(resolve => { completeCache = resolve; }),
+    });
+    const controller = new DeviceLocationController({
+      ...fake.adapter,
+      acquisitionTimeoutMs: ANDROID_LOCATION_ACQUISITION_TIMEOUT_MS,
+    });
+    await controller.start('auto');
+    fake.watchers[0].onError('unavailable');
+    vi.advanceTimersByTime(ANDROID_LOCATION_ACQUISITION_TIMEOUT_MS);
+    completeCache?.(fix());
+    await flush();
+
+    expect(controller.getState()).toMatchObject({ status: 'timed-out', pending: null, origin: null });
+    expect(fake.watchers[0].stopped).toBe(true);
+    expect(describeDeviceLocation(controller.getState(), 'android')?.title).toBe('No location fix after 20 seconds');
+  });
+
+  it('keeps a usable cache result even when the live watch fails to start', async () => {
+    const fake = fakeAdapter({ lastKnown: fix(), watchThrows: true });
+    const controller = new DeviceLocationController(fake.adapter);
+    await controller.start('auto');
+    await flush();
+    expect(controller.getState()).toMatchObject({
+      status: 'confirmation-required', origin: null, activeRequestId: null,
+      pending: { fix: { source: 'last-known' } },
+    });
   });
 
   it('keeps the previous origin when a later acquisition fails', async () => {

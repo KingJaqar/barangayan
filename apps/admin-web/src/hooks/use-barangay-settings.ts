@@ -54,7 +54,6 @@ const DEFAULT_SETTINGS: BarangaySettings = {
   features: {
     allowGuestCheckIn: true,
     requireIdVerification: true,
-    enableWasteNotifications: true,
     enableEmergencyAlerts: true,
     enableAdminAuditLog: true,
   },

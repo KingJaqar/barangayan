@@ -19,8 +19,6 @@ export const adminEntityTypeSchema = z.enum([
   'announcement',
   'incident',
   'resident',
-  'waste_zone',
-  'waste_schedule',
   'medical_drive',
   'drive_registration',
   'evacuation_center',
@@ -50,7 +48,6 @@ export const adminAuditLogCategorySchema = z.object({
   announcements: z.boolean().default(true),
   incidents: z.boolean().default(true),
   residents: z.boolean().default(true),
-  waste_management: z.boolean().default(true),
   health: z.boolean().default(true),
   evacuation_centers: z.boolean().default(true),
   staff: z.boolean().default(true),
@@ -74,7 +71,7 @@ export const adminAuditLogRowSchema = z.object({
   barangay_id: z.string().uuid().nullable(),
   admin_id: z.string().uuid().nullable(),
   action: adminAuditActionSchema,
-  entity_type: adminEntityTypeSchema,
+  entity_type: z.union([adminEntityTypeSchema, z.enum(['waste_zone', 'waste_schedule'])]),
   entity_id: z.string().uuid().nullable(),
   entity_label: z.string().nullable(),
   changes: z
@@ -95,13 +92,13 @@ export type AdminAuditLogRow = z.infer<typeof adminAuditLogRowSchema>;
 // (exposed so the helper and the hook can share the same lookup)
 // ---------------------------------------------------------------------------
 
-const ENTITY_TO_CATEGORY: Record<AdminEntityType, keyof AdminAuditLogCategory> = {
+const ENTITY_TO_CATEGORY: Record<AdminAuditLogRow['entity_type'], keyof AdminAuditLogCategory> = {
   service_request: 'service_requests',
   announcement: 'announcements',
   incident: 'incidents',
   resident: 'residents',
-  waste_zone: 'waste_management',
-  waste_schedule: 'waste_management',
+  waste_zone: 'system',
+  waste_schedule: 'system',
   medical_drive: 'health',
   drive_registration: 'health',
   evacuation_center: 'evacuation_centers',
@@ -121,7 +118,7 @@ const ENTITY_TO_CATEGORY: Record<AdminEntityType, keyof AdminAuditLogCategory> =
   settings: 'system',
 };
 
-export function entityTypeToCategory(entityType: AdminEntityType): keyof AdminAuditLogCategory {
+export function entityTypeToCategory(entityType: AdminAuditLogRow['entity_type']): keyof AdminAuditLogCategory {
   return ENTITY_TO_CATEGORY[entityType];
 }
 
@@ -132,7 +129,6 @@ export const DEFAULT_AUDIT_PREFERENCES: AdminAuditLogPreferences = {
     announcements: true,
     incidents: true,
     residents: true,
-    waste_management: true,
     health: true,
     evacuation_centers: true,
     staff: true,

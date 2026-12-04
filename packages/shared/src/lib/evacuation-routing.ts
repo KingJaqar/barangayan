@@ -501,6 +501,8 @@ export function rrlEdgeWeight(lengthMeters: number, risk: number, traffic: numbe
 export type RouteWarning =
   | { code: 'station_level'; stationId: string; level: StationLevel; observedAt: number }
   | { code: 'station_unknown'; stationId: string }
+  | { code: 'unknown_segment_depth' }
+  | { code: 'mode_entrance_missing'; centerId: string }
   | { code: 'unknown_center_availability'; centerId: string };
 
 /** Everything the search reads, captured once so later input changes cannot leak in (plan 3.5). */
@@ -513,6 +515,7 @@ interface FrozenConditions {
   length: Float64Array;
   seconds: Float64Array;
   warnings: RouteWarning[];
+  direction?: readonly PedestrianAccess[];
 }
 
 function conditionIssues(graph: PreparedRoutingGraph, conditions: CompiledRoutingConditions, profile: RoutingProfile): string[] {
@@ -584,8 +587,12 @@ function freezeConditions(
   return { blocked, risk, traffic, weight, length, seconds, warnings };
 }
 
+function allowsDirection(access: PedestrianAccess, forward: boolean): boolean {
+  return access === 'both' || access === (forward ? 'forward' : 'backward');
+}
+
 function canTraverse(edge: RoutingEdge, forward: boolean): boolean {
-  return edge.pedestrianAccess === 'both' || edge.pedestrianAccess === (forward ? 'forward' : 'backward');
+  return allowsDirection(edge.pedestrianAccess, forward);
 }
 
 // ---------------------------------------------------------------------------------------
@@ -620,7 +627,7 @@ function attachmentCandidates(graph: PreparedRoutingGraph, frozen: FrozenConditi
   const barriers = graph.barriers.map(b => b.geometry.map(([lng, lat]) => toXY(lng, lat, refLat)));
   const candidates: Attachment[] = [];
   graph.edges.forEach((edge, e) => {
-    if (edge.pedestrianAccess === 'none') return;
+    if (!frozen.direction && edge.pedestrianAccess === 'none') return;
     const line = edge.geometry.map(([lng, lat]) => toXY(lng, lat, refLat));
     const projection = projectOntoPolyline(o, line);
     if (projection.distance > profile.attachRadiusMeters) return;
@@ -645,7 +652,7 @@ function attachmentCandidates(graph: PreparedRoutingGraph, frozen: FrozenConditi
       share: projection.share,
       xy: projection.point,
       endNode,
-      blocked: frozen.blocked[e] === 1,
+      blocked: frozen.blocked[e] === 1 || frozen.direction?.[e] === 'none',
     });
   });
   return candidates.sort((a, b) => a.distanceMeters - b.distanceMeters || compareIds(a.edgeId, b.edgeId));
@@ -696,7 +703,7 @@ interface Seed {
   geometry: LngLat[];
 }
 
-function seedsFor(graph: PreparedRoutingGraph, attachment: Attachment): Seed[] {
+function seedsFor(graph: PreparedRoutingGraph, attachment: Attachment, frozen: FrozenConditions): Seed[] {
   const edge = graph.edges[attachment.edge];
   const from = graph.edgeFrom[attachment.edge];
   const to = graph.edgeTo[attachment.edge];
@@ -706,10 +713,11 @@ function seedsFor(graph: PreparedRoutingGraph, attachment: Attachment): Seed[] {
     return [{ node: attachment.endNode, edge: -1, share: 0, geometry: [[node.lng, node.lat]] }];
   }
   const seeds: Seed[] = [];
-  if (canTraverse(edge, true)) {
+  const access = frozen.direction?.[attachment.edge] ?? edge.pedestrianAccess;
+  if (allowsDirection(access, true)) {
     seeds.push({ node: to, edge: attachment.edge, share: 1 - attachment.share, geometry: [start, ...edge.geometry.slice(attachment.segment + 1)] });
   }
-  if (canTraverse(edge, false)) {
+  if (allowsDirection(access, false)) {
     seeds.push({ node: from, edge: attachment.edge, share: attachment.share, geometry: [start, ...edge.geometry.slice(0, attachment.segment + 1).reverse()] });
   }
   return seeds;
@@ -890,6 +898,11 @@ function buildPath(graph: PreparedRoutingGraph, frozen: FrozenConditions, seeds:
   steps.reverse();
   const seed = seeds[tree.seedOf[node]];
 
+  return assemblePath(graph, frozen, seed, steps, centerId);
+}
+
+function assemblePath(graph: PreparedRoutingGraph, frozen: FrozenConditions, seed: Seed,
+  steps: readonly { edge: number; forward: boolean }[], centerId: string): RoutePath {
   const parts: { edge: number; share: number }[] = [];
   if (seed.edge !== -1) parts.push({ edge: seed.edge, share: seed.share });
   for (const step of steps) parts.push({ edge: step.edge, share: 1 });
@@ -976,7 +989,7 @@ export interface CenterRouteSummary {
 /** Why the recommended route is longer than the shortest safe one. */
 export type RouteAvoidance = 'sensor_risk' | 'traffic';
 
-export type RouteResult =
+export type RouteResult<Path extends RoutePath | RankedVehiclePath = RoutePath> =
   | {
       status: 'ok';
       provenance: RouteProvenance;
@@ -984,9 +997,9 @@ export type RouteResult =
       /** Destination tier: confirmed-available centers first, unknown-availability only as a fallback. */
       centerTier: 'available' | 'unknown';
       /** Minimum RRL weight. */
-      best: RoutePath;
+      best: Path;
       /** Minimum distance over the same safe edges; null when it is the best route or no shorter. */
-      shortest: RoutePath | null;
+      shortest: Path | null;
       shortestAvoids: RouteAvoidance[];
       /** One-to-many walking distances, reachable centers first by route cost. */
       centers: CenterRouteSummary[];
@@ -1057,7 +1070,39 @@ function samePath(a: RoutePath, b: RoutePath): boolean {
   return a.edgeIds.length === b.edgeIds.length && a.edgeIds.every((id, i) => id === b.edgeIds[i]);
 }
 
-function* planSteps(input: PlanRouteInput): Generator<void, RouteResult, void> {
+interface WalkingDepths {
+  id: string;
+  graphVersion: string;
+  depthMeters: Readonly<Record<string, number>>;
+}
+
+export type VehicleTravelMode = 'motorcycle_tricycle' | 'car';
+export type PilotTravelMode = 'walking' | VehicleTravelMode;
+
+export interface PilotModeData extends WalkingDepths {
+  vehicleAccess: ReadonlyMap<string, Readonly<Record<VehicleTravelMode, PedestrianAccess>>>;
+  entrances: ReadonlyMap<string, Readonly<Partial<Record<PilotTravelMode, string>>>>;
+}
+
+const DEPTH_LIMIT: Record<PilotTravelMode, number> = { walking: 0.43, motorcycle_tricycle: 0.25, car: 0.33 };
+
+interface RankedConditions {
+  mode: PilotTravelMode;
+  depths: WalkingDepths;
+  companion?: PilotModeData;
+}
+
+interface PreparedRoute {
+  frozen: FrozenConditions;
+  warnings: RouteWarning[];
+  centers: RoutingCenter[];
+  routable: RoutingCenter[];
+  selected: RoutingCenter | null;
+  publicAttachment: AttachmentCandidate;
+  seeds: Seed[];
+}
+
+function prepareRoute(input: PlanRouteInput, ranked?: RankedConditions): PreparedRoute | Exclude<RouteResult, { status: 'ok' }> {
   const { graph, conditions, request, profile } = input;
   const provenance = provenanceOf(input);
   const { lat, lng, accuracyMeters } = request.origin;
@@ -1078,14 +1123,52 @@ function* planSteps(input: PlanRouteInput): Generator<void, RouteResult, void> {
   if (unmapped.length > 0) return { status: 'restrictions_unmapped', provenance, unmappedEdgeIds: unmapped, warnings: [] };
 
   const frozen = freezeConditions(graph, conditions, request.avoidEdgeIds, profile);
+  if (ranked) {
+    const { mode, depths, companion } = ranked;
+    if (depths.graphVersion !== graph.version || !depths.id || Object.entries(depths.depthMeters).some(
+      ([id, depth]) => !graph.edgeIndex.has(id) || !Number.isFinite(depth) || depth < 0)) {
+      return { status: 'invalid_conditions', provenance, issues: ['segment_depth_data'], warnings: [] };
+    }
+    if (mode !== 'walking') {
+      if (!companion) return { status: 'invalid_conditions', provenance, issues: ['vehicle_pack_incompatible'], warnings: [] };
+      frozen.direction = graph.edges.map(edge => edge.stairs ? 'none' : companion.vehicleAccess.get(edge.id)?.[mode] ?? 'none');
+    }
+    const limit = DEPTH_LIMIT[mode];
+    let unknownDepth = false;
+    graph.edges.forEach((edge, index) => {
+      if (frozen.blocked[index] || (frozen.direction?.[index] ?? edge.pedestrianAccess) === 'none') return;
+      const depth = Object.prototype.hasOwnProperty.call(depths.depthMeters, edge.id) ? depths.depthMeters[edge.id] : undefined;
+      if (typeof depth !== 'number') {
+        unknownDepth = true;
+        frozen.blocked[index] = 1;
+      } else if (depth > limit || (depth === limit && mode !== 'motorcycle_tricycle')) {
+        frozen.blocked[index] = 1;
+      } else {
+        frozen.weight[index] = edge.lengthMeters * (1 + 10 * depth / limit);
+      }
+    });
+    if (unknownDepth) frozen.warnings.push({ code: 'unknown_segment_depth' });
+  }
   const warnings = [...frozen.warnings];
 
-  const centers = [...input.centers].sort((a, b) => compareIds(a.id, b.id));
+  const centers = input.centers.map(center => {
+    if (!ranked?.companion) return center;
+    const mapping = ranked.companion.entrances.get(center.id);
+    const entranceNodeId = center.entranceNodeId !== null && center.entranceNodeId === mapping?.walking
+      ? mapping[ranked.mode] ?? null : null;
+    return { ...center, entranceNodeId };
+  }).sort((a, b) => compareIds(a.id, b.id));
   const routable = centers.filter(c => centerExclusion(graph, c) === null);
   let selected: RoutingCenter | null = null;
   if (request.centerId !== null) {
     selected = routable.find(c => c.id === request.centerId) ?? null;
-    if (selected === null) return { status: 'center_unavailable', provenance, warnings };
+    if (selected === null) {
+      const center = centers.find(entry => entry.id === request.centerId);
+      if (ranked?.companion && center && centerExclusion(graph, center) === 'no_entrance') {
+        warnings.push({ code: 'mode_entrance_missing', centerId: center.id });
+      }
+      return { status: 'center_unavailable', provenance, warnings };
+    }
   } else if (routable.length === 0) {
     return { status: 'center_unavailable', provenance, warnings };
   }
@@ -1094,7 +1177,10 @@ function* planSteps(input: PlanRouteInput): Generator<void, RouteResult, void> {
 
   const nearby = attachmentCandidates(graph, frozen, { lat, lng }, profile);
   if (nearby.length === 0) return { status: 'no_nearby_path', provenance, warnings };
-  const candidates = nearby.filter(c => !c.blocked);
+  // When the pilot fix lies on a blocked street, snapping to a more distant road
+  // would bypass the restriction. A co-located open intersection remains eligible.
+  const onBlockedRoad = ranked && nearby[0].blocked && nearby[0].distanceMeters <= SAME_POINT_METERS;
+  const candidates = nearby.filter(c => !c.blocked && (!onBlockedRoad || c.distanceMeters <= SAME_POINT_METERS));
   if (candidates.length === 0) {
     const centersSummary = centers.map(center => unreachedSummary(center, centerExclusion(graph, center)));
     return { status: 'no_route_within_coverage', provenance, attachment: null, centers: centersSummary, warnings };
@@ -1114,7 +1200,17 @@ function* planSteps(input: PlanRouteInput): Generator<void, RouteResult, void> {
     point: attachment.point,
     distanceMeters: attachment.distanceMeters,
   };
-  const seeds = seedsFor(graph, attachment);
+  const seeds = seedsFor(graph, attachment, frozen);
+
+  return { frozen, warnings, centers, routable, selected, publicAttachment, seeds };
+}
+
+function* planSteps(input: PlanRouteInput): Generator<void, RouteResult, void> {
+  const prepared = prepareRoute(input);
+  if ('status' in prepared) return prepared;
+  const { frozen, warnings, centers, routable, selected, publicAttachment, seeds } = prepared;
+  const { graph } = input;
+  const provenance = provenanceOf(input);
 
   // One-to-many run for the Centers list (no early exit).
   const allTargets = targetMap(graph, routable);
@@ -1161,6 +1257,193 @@ function* planSteps(input: PlanRouteInput): Generator<void, RouteResult, void> {
   }
   // Never a straight-line fallback (invariant 7).
   return { status: 'no_route_within_coverage', provenance, attachment: publicAttachment, centers: summaries, warnings };
+}
+
+export interface RankedWalkingInput extends PlanRouteInput {
+  mode: 'walking';
+  request: RouteRequest & { centerId: string };
+  depths: WalkingDepths;
+}
+
+export type RankedWalkingResult = RouteResult & {
+  paths: RoutePath[];
+  destination: string;
+  mode: 'walking';
+  depthFixtureId: string;
+};
+
+export type RankedVehiclePath = Omit<RoutePath, 'durationSeconds' | 'itinerary'> & {
+  durationSeconds: null;
+  itinerary: Omit<ItineraryStep, 'durationSeconds'>[];
+};
+
+type RankedVehicleResult = RouteResult<RankedVehiclePath> & {
+  paths: RankedVehiclePath[];
+  destination: string;
+  mode: VehicleTravelMode;
+  depthFixtureId: string;
+};
+
+// The synthetic source has one directed arc per permitted partial traversal. At an
+// endpoint its single zero-length arc carries edge -1 and is omitted from the itinerary.
+interface WalkTrace {
+  nodes: number[];
+  edges: number[];
+  costs: number[];
+  seedIndex: number;
+}
+
+function walkOrder(a: WalkTrace, b: WalkTrace): number {
+  const cost = a.costs[a.costs.length - 1] - b.costs[b.costs.length - 1];
+  if (cost !== 0) return cost;
+  // prepareRoutingGraph assigns edge indices in lexicographic segment-ID order.
+  for (let i = 0; i < Math.min(a.edges.length, b.edges.length); i++) {
+    if (a.edges[i] !== b.edges[i]) return a.edges[i] - b.edges[i];
+  }
+  return a.edges.length - b.edges.length;
+}
+
+function* walkingSpur(graph: PreparedRoutingGraph, frozen: FrozenConditions, seeds: Seed[], target: number,
+  prefix: WalkTrace, forbiddenNext: ReadonlySet<string>): Generator<void, WalkTrace | null, void> {
+  const start = prefix.nodes[prefix.nodes.length - 1];
+  const excluded = new Set(prefix.nodes.slice(0, -1));
+  const labels = new Map<number, WalkTrace>([[start, prefix]]);
+  const heap = new MinHeap();
+  heap.push(prefix.costs[prefix.costs.length - 1], start);
+  const settled = new Set<number>();
+  let pops = 0;
+  while (heap.size) {
+    if (++pops % SEARCH_YIELD_EVERY === 0) yield;
+    const { node, cost } = heap.pop();
+    const path = labels.get(node);
+    if (!path || settled.has(node) || cost !== path.costs[path.costs.length - 1]) continue;
+    if (node === target) return path;
+    settled.add(node);
+    function relax(to: number, edge: number, weight: number, seedIndex: number) {
+      if (!path || excluded.has(to) || settled.has(to) || (node === start && forbiddenNext.has(edge + ':' + to))) return;
+      const nextCost = cost + weight;
+      const old = labels.get(to);
+      if (old && nextCost > old.costs[old.costs.length - 1]) return;
+      const next = { nodes: [...path.nodes, to], edges: [...path.edges, edge], costs: [...path.costs, nextCost], seedIndex };
+      if (old && walkOrder(next, old) >= 0) return;
+      labels.set(to, next);
+      heap.push(nextCost, to);
+    }
+    if (node === -1) {
+      seeds.forEach((seed, i) => relax(seed.node, seed.edge, seed.edge < 0 ? 0 : seed.share * frozen.weight[seed.edge], i));
+    } else {
+      for (const e of graph.adjacency[node]) {
+        // Traversing the unsplit origin edge again would cross the virtual source.
+        if (frozen.blocked[e] || e === seeds[0].edge) continue;
+        const forward = graph.edgeFrom[e] === node;
+        const access = frozen.direction?.[e] ?? graph.edges[e].pedestrianAccess;
+        if (allowsDirection(access, forward)) relax(forward ? graph.edgeTo[e] : graph.edgeFrom[e], e, frozen.weight[e], path.seedIndex);
+      }
+    }
+  }
+  return null;
+}
+
+function* rankedRouteSteps(input: PlanRouteInput, ranked: RankedConditions | undefined, paths: RoutePath[]): Generator<void, RouteResult, void> {
+  const prepared = prepareRoute(input, ranked);
+  if ('status' in prepared) return prepared;
+  const { selected, seeds, frozen, warnings, publicAttachment } = prepared;
+  const { graph } = input;
+  const provenance = provenanceOf(input);
+  const target = selected?.entranceNodeId == null ? undefined : graph.nodeIndex.get(selected.entranceNodeId);
+  if (!selected || target === undefined) return { status: 'center_unavailable', provenance, warnings };
+  const root: WalkTrace = { nodes: [-1], edges: [], costs: [0], seedIndex: -1 };
+  const first = yield* walkingSpur(graph, frozen, seeds, target, root, new Set());
+  const summary = unreachedSummary(selected, null);
+  if (!first) return { status: 'no_route_within_coverage', provenance, warnings, attachment: publicAttachment, centers: [summary] };
+  const accepted = [first];
+  const candidates = new Map<string, WalkTrace>();
+  while (accepted.length < 3) {
+    yield;
+    const last = accepted[accepted.length - 1];
+    for (let i = 0; i < last.edges.length; i++) {
+      if (i > 0 && i % 16 === 0) yield;
+      const prefix = { edges: last.edges.slice(0, i), nodes: last.nodes.slice(0, i + 1),
+        costs: last.costs.slice(0, i + 1), seedIndex: i === 0 ? -1 : last.seedIndex };
+      const forbidden = new Set<string>();
+      for (const previous of accepted) {
+        if (prefix.edges.every((e, k) => previous.edges[k] === e && previous.nodes[k + 1] === prefix.nodes[k + 1])) {
+          forbidden.add(previous.edges[i] + ':' + previous.nodes[i + 1]);
+        }
+      }
+      const candidate = yield* walkingSpur(graph, frozen, seeds, target, prefix, forbidden);
+      if (candidate) candidates.set(candidate.edges.join(','), candidate);
+    }
+    const next = [...candidates.values()].sort(walkOrder)[0];
+    if (!next) break;
+    candidates.delete(next.edges.join(','));
+    accepted.push(next);
+  }
+  for (const trace of accepted) {
+    const steps = trace.edges.slice(1).map((edge, i) => ({ edge, forward: graph.edgeFrom[edge] === trace.nodes[i + 1] }));
+    paths.push(assemblePath(graph, frozen, seeds[trace.seedIndex], steps, selected.id));
+  }
+  const best = paths[0];
+  if (paths.length === 3) {
+    const index = warnings.findIndex(warning => warning.code === 'unknown_segment_depth');
+    if (index !== -1) warnings.splice(index, 1);
+  }
+  const centerTier = selected.availability === 'available' ? 'available' : 'unknown';
+  if (centerTier === 'unknown') warnings.push({ code: 'unknown_center_availability', centerId: selected.id });
+  return { status: 'ok', provenance, warnings, centerTier, attachment: publicAttachment, best, shortest: null,
+    shortestAvoids: [], centers: [{ ...summary, cost: best.cost, distanceMeters: best.distanceMeters, durationSeconds: best.durationSeconds }] };
+}
+
+export async function planRankedWalkingRoutes(input: RankedWalkingInput,
+  options: RankedExecution): Promise<RankedWalkingResult> {
+  return runRanked(input, { mode: 'walking', depths: input.depths }, options);
+}
+
+type RankedExecution = { cancel?: CancellationToken; yieldControl: () => Promise<void> };
+type SelectedRouteInput = PlanRouteInput & { request: RouteRequest & { centerId: string } };
+
+async function runRanked<Mode extends PilotTravelMode>(input: SelectedRouteInput,
+  ranked: RankedConditions & { mode: Mode }, options: RankedExecution) {
+  return { ...await runRankedSteps(input, ranked, options), mode: ranked.mode,
+    destination: input.request.centerId, depthFixtureId: ranked.depths.id };
+}
+
+/** Finds distinct walking routes using the graph and verified conditions supplied by the caller. */
+export async function planVerifiedWalkingRoutes(input: SelectedRouteInput, options: RankedExecution) {
+  return { ...await runRankedSteps(input, undefined, options), mode: 'walking' as const, destination: input.request.centerId };
+}
+
+async function runRankedSteps(input: SelectedRouteInput, ranked: RankedConditions | undefined,
+  options: RankedExecution): Promise<RouteResult & { paths: RoutePath[] }> {
+  const paths: RoutePath[] = [];
+  const steps = rankedRouteSteps(input, ranked, paths);
+  while (!options.cancel?.aborted) {
+    const step = steps.next();
+    if (step.done) return { ...step.value, paths };
+    await options.yieldControl();
+  }
+  return { status: 'cancelled', provenance: provenanceOf(input), warnings: [], paths: [] };
+}
+
+export function planPilotRoutes(input: SelectedRouteInput, mode: 'walking', companion: PilotModeData,
+  options: RankedExecution): Promise<RankedWalkingResult>;
+export function planPilotRoutes(input: SelectedRouteInput, mode: VehicleTravelMode, companion: PilotModeData,
+  options: RankedExecution): Promise<RankedVehicleResult>;
+export function planPilotRoutes(input: SelectedRouteInput, mode: PilotTravelMode, companion: PilotModeData,
+  options: RankedExecution): Promise<RankedWalkingResult | RankedVehicleResult>;
+export async function planPilotRoutes(input: SelectedRouteInput, mode: PilotTravelMode, companion: PilotModeData,
+  options: RankedExecution): Promise<RankedWalkingResult | RankedVehicleResult> {
+  if (mode === 'walking') return runRanked(input, { mode, depths: companion, companion }, options);
+  const result = await runRanked(input, { mode, depths: companion, companion }, options);
+  const vehiclePath = (path: RoutePath): RankedVehiclePath => ({
+    ...path, durationSeconds: null, itinerary: path.itinerary.map(({ name, kind, distanceMeters, edgeIds }) =>
+      ({ name, kind, distanceMeters, edgeIds })),
+  });
+  const paths = result.paths.map(vehiclePath);
+  return result.status === 'ok'
+    ? { ...result, paths, best: vehiclePath(result.best), shortest: null,
+      centers: result.centers.map(center => ({ ...center, durationSeconds: null })) }
+    : { ...result, paths };
 }
 
 /** Plans a route synchronously; `cancel` is checked between search chunks. */

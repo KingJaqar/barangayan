@@ -28,8 +28,6 @@ const CONTENT = {
   emergency: { table: 'emergency_information', columns: ['title', 'body'] },
   centers: { table: 'evacuation_centers', columns: ['name', 'address'] },
   faq: { table: 'faq_articles', columns: ['question', 'answer'] },
-  zones: { table: 'waste_zones', columns: ['name', 'description'] },
-  schedules: { table: 'waste_collection_schedules', columns: ['waste_type', 'notes'] },
 } as const;
 function isView(category: SearchCategory): category is keyof typeof VIEWS { return category in VIEWS; }
 
@@ -39,7 +37,7 @@ function sourceQuery(db: SupabaseClient<Database>, tenant: string, category: Sea
     return views.from(`admin_${category}_browse`).select(payload ? 'id,row' : 'id', { count: payload ? undefined : 'exact', head })
       .eq('tenant_id', tenant);
   }
-  return db.from(CONTENT[category].table).select(payload ? category === 'schedules' ? '*,waste_zones(name)' : '*' : 'id', { count: payload ? undefined : 'exact', head })
+  return db.from(CONTENT[category].table).select(payload ? '*' : 'id', { count: payload ? undefined : 'exact', head })
     .eq('barangay_id', tenant).is('deleted_at', null);
 }
 function columns(category: SearchCategory) {

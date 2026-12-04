@@ -730,6 +730,7 @@ export type Database = {
           id: string
           is_active: boolean
           name: string
+          pin_color: string | null
           position: Json
           routing_revision: number | null
           updated_at: string
@@ -750,6 +751,7 @@ export type Database = {
           id?: string
           is_active?: boolean
           name: string
+          pin_color?: string | null
           position: Json
           routing_revision?: number | null
           updated_at?: string
@@ -770,6 +772,7 @@ export type Database = {
           id?: string
           is_active?: boolean
           name?: string
+          pin_color?: string | null
           position?: Json
           routing_revision?: number | null
           updated_at?: string
@@ -902,7 +905,6 @@ export type Database = {
           created_at: string
           icon: string | null
           id: string
-          is_trash_related: boolean
           name: string
         }
         Insert: {
@@ -911,7 +913,6 @@ export type Database = {
           created_at?: string
           icon?: string | null
           id?: string
-          is_trash_related?: boolean
           name: string
         }
         Update: {
@@ -920,7 +921,6 @@ export type Database = {
           created_at?: string
           icon?: string | null
           id?: string
-          is_trash_related?: boolean
           name?: string
         }
         Relationships: [
@@ -984,7 +984,6 @@ export type Database = {
           status: string
           title: string
           updated_at: string
-          zone_id: string | null
         }
         Insert: {
           address?: string | null
@@ -1003,7 +1002,6 @@ export type Database = {
           status?: string
           title: string
           updated_at?: string
-          zone_id?: string | null
         }
         Update: {
           address?: string | null
@@ -1022,7 +1020,6 @@ export type Database = {
           status?: string
           title?: string
           updated_at?: string
-          zone_id?: string | null
         }
         Relationships: [
           {
@@ -1044,13 +1041,6 @@ export type Database = {
             columns: ["reporter_id"]
             isOneToOne: false
             referencedRelation: "profiles"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "incidents_zone_id_fkey"
-            columns: ["zone_id"]
-            isOneToOne: false
-            referencedRelation: "waste_zones"
             referencedColumns: ["id"]
           },
         ]
@@ -1542,119 +1532,6 @@ export type Database = {
           },
         ]
       }
-      waste_collection_schedules: {
-        Row: {
-          barangay_id: string
-          created_at: string
-          day_of_week: number
-          deleted_at: string | null
-          end_time: string
-          id: string
-          is_active: boolean
-          notes: string
-          sort_order: number
-          start_time: string
-          updated_at: string
-          waste_type: string
-          zone_id: string
-        }
-        Insert: {
-          barangay_id: string
-          created_at?: string
-          day_of_week: number
-          deleted_at?: string | null
-          end_time: string
-          id?: string
-          is_active?: boolean
-          notes?: string
-          sort_order?: number
-          start_time: string
-          updated_at?: string
-          waste_type: string
-          zone_id: string
-        }
-        Update: {
-          barangay_id?: string
-          created_at?: string
-          day_of_week?: number
-          deleted_at?: string | null
-          end_time?: string
-          id?: string
-          is_active?: boolean
-          notes?: string
-          sort_order?: number
-          start_time?: string
-          updated_at?: string
-          waste_type?: string
-          zone_id?: string
-        }
-        Relationships: [
-          {
-            foreignKeyName: "waste_collection_schedules_barangay_id_fkey"
-            columns: ["barangay_id"]
-            isOneToOne: false
-            referencedRelation: "barangays"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "waste_collection_schedules_zone_id_fkey"
-            columns: ["zone_id"]
-            isOneToOne: false
-            referencedRelation: "waste_zones"
-            referencedColumns: ["id"]
-          },
-        ]
-      }
-      waste_zones: {
-        Row: {
-          barangay_id: string
-          created_at: string
-          deleted_at: string | null
-          description: string
-          id: string
-          is_active: boolean
-          name: string
-          sort_order: number
-          trash_score: number
-          trash_score_updated_at: string | null
-          updated_at: string
-        }
-        Insert: {
-          barangay_id: string
-          created_at?: string
-          deleted_at?: string | null
-          description?: string
-          id?: string
-          is_active?: boolean
-          name: string
-          sort_order?: number
-          trash_score?: number
-          trash_score_updated_at?: string | null
-          updated_at?: string
-        }
-        Update: {
-          barangay_id?: string
-          created_at?: string
-          deleted_at?: string | null
-          description?: string
-          id?: string
-          is_active?: boolean
-          name?: string
-          sort_order?: number
-          trash_score?: number
-          trash_score_updated_at?: string | null
-          updated_at?: string
-        }
-        Relationships: [
-          {
-            foreignKeyName: "waste_zones_barangay_id_fkey"
-            columns: ["barangay_id"]
-            isOneToOne: false
-            referencedRelation: "barangays"
-            referencedColumns: ["id"]
-          },
-        ]
-      }
     }
     Views: HouseholdAttendanceViews
     Functions: FoundationFunctions & RoutingConditionsFunctions & HouseholdAttendanceFunctions & {
@@ -1715,10 +1592,6 @@ export type Database = {
       current_role: { Args: never; Returns: string }
       mark_request_ready_for_pickup: {
         Args: { p_request_id: string }
-        Returns: undefined
-      }
-      recompute_waste_zone_scores: {
-        Args: never
         Returns: undefined
       }
       register_for_drive: {

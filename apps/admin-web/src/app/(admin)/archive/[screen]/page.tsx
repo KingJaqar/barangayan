@@ -4,7 +4,7 @@ import { createSupabaseServerClient } from '@/lib/supabase/server';
 import { browseTable } from '@/lib/admin-tables/queries/browse';
 import { parseArchiveState } from '@/lib/admin-tables/archive-config';
 import { RECORD_CONFIG } from '@/lib/admin-tables/record-config';
-import { ARCHIVE_SECTIONS, contentArchiveConfig, type ContentArchiveSection } from '@/lib/admin-tables/archive-sections';
+import { ARCHIVE_SECTIONS, CONTENT_ARCHIVE_CONFIG, type ContentArchiveSection } from '@/lib/admin-tables/archive-sections';
 import { parseBrowseState } from '@/lib/admin-tables/browse-state';
 import { browseContentArchive } from '@/lib/admin-tables/queries/content-archive';
 import type { TableName } from '@/lib/admin-tables/table-configs';
@@ -32,8 +32,8 @@ export default async function Page({ params, searchParams }: {
     return <div className={styles.records}>{back}<ArchivedRecords key={name} name={name} result={result} requestedState={state} currentUserId={user.id} /></div>;
   }
   const name = screen as ContentArchiveSection;
-  const state = parseBrowseState(query, contentArchiveConfig(name));
+  const state = parseBrowseState(query, CONTENT_ARCHIVE_CONFIG);
   state.q = state.q.trim();
   const result = await browseContentArchive(name, state, db, actor.barangay_id);
-  return <div className={styles.records}>{back}<ArchivedContentRecords key={name} name={name} label={section.label} result={result} requestedState={state} /></div>;
+  return <div className={styles.records}>{back}<ArchivedContentRecords key={name} label={section.label} result={result} requestedState={state} /></div>;
 }

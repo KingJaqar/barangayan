@@ -20,17 +20,10 @@ interface CategoryOption {
   name: string;
   color: string | null;
   icon: string | null;
-  is_trash_related: boolean;
-}
-
-interface ZoneOption {
-  id: string;
-  name: string;
 }
 
 export interface NewReportFormProps {
   categories: CategoryOption[];
-  zones: ZoneOption[];
   barangayId: string;
   boundary: Polygon | MultiPolygon;
   onCancel?: () => void;
@@ -46,13 +39,12 @@ export interface NewReportFormProps {
  *
  * The original form hardcoded `photo_urls: []` — this build wires the real upload.
  */
-export function NewReportForm({ categories, zones, barangayId, boundary, onCancel, onSubmitted }: NewReportFormProps) {
+export function NewReportForm({ categories, barangayId, boundary, onCancel, onSubmitted }: NewReportFormProps) {
   const router = useRouter();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [title, setTitle] = useState('');
   const [categoryId, setCategoryId] = useState('');
-  const [zoneId, setZoneId] = useState('');
   const [description, setDescription] = useState('');
   const [location, setLocation] = useState<{ lat: number; lng: number } | null>(null);
   const [address, setAddress] = useState('');
@@ -222,7 +214,6 @@ export function NewReportForm({ categories, zones, barangayId, boundary, onCance
       barangay_id: barangayId,
       reporter_id: user.id,
       category_id: parsed.data.categoryId,
-      zone_id: zoneId || null,
       title: parsed.data.title,
       description: parsed.data.description ?? null,
       photo_urls: photoUrls,
@@ -244,9 +235,6 @@ export function NewReportForm({ categories, zones, barangayId, boundary, onCance
     else router.replace('/reports');
     router.refresh();
   }
-
-  const selectedCategory = categories.find((c) => c.id === categoryId);
-  const isTrashRelated = selectedCategory?.is_trash_related ?? false;
 
   return (
     <form onSubmit={handleSubmit} className="flex flex-col gap-5">
@@ -308,29 +296,6 @@ export function NewReportForm({ categories, zones, barangayId, boundary, onCance
           {categories.length === 0 && <p className="text-sm text-muted-foreground">No categories configured.</p>}
         </div>
       </div>
-
-      {/* Waste zone — only for trash-related categories */}
-      {isTrashRelated && zones.length > 0 && (
-        <div>
-          <span className="mb-1 block text-sm font-medium">Collection Zone</span>
-          <p className="mb-2 text-xs text-muted-foreground">Which zone is this in? Helps the barangay track dumping hotspots.</p>
-          <div className="flex flex-wrap gap-2">
-            {zones.map((zone) => (
-              <button
-                key={zone.id}
-                type="button"
-                onClick={() => setZoneId(zoneId === zone.id ? '' : zone.id)}
-                className={`rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors ${
-                  zoneId === zone.id
-                    ? 'border-[var(--accent)] bg-[var(--accent)] text-white'
-                    : 'border-border text-muted-foreground hover:text-foreground'
-                }`}>
-                {zone.name}
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
 
       {/* Description */}
       <div>

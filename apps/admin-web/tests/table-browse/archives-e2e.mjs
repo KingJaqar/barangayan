@@ -38,7 +38,6 @@ const sections = [
   ['residents', 'Resident Directory', '/residents', 'Lifecycle Resident'],
   ['incidents', 'Incident Reports', '/incident-reports', 'Lifecycle incident'],
   ['health', 'Health', '/health', 'Lifecycle drive'], ['applicants', 'Medical Applicants', '/health/applicants', 'LC-001'],
-  ['waste-management', 'Waste Management', '/waste-management', 'Archived zone'],
   ['hub', 'Hub', '/hub', 'Archived hub entry'],
   ['evacuation-centers', 'Evacuation Centers', '/evacuation-centers', 'Archived center'],
   ['households', 'Households & Residents', '/households-residents', 'Fixture Member'],
@@ -66,10 +65,7 @@ try {
     insert into public.announcements(barangay_id,title,body,deleted_at) values ('${uuid('a', 1)}','Archived announcement','Archive body',now());
     insert into public.emergency_information(barangay_id,title,category,deleted_at) values ('${uuid('a', 1)}','Archived hub entry','guidelines',now());
     insert into public.evacuation_centers(barangay_id,name,position,deleted_at) values ('${uuid('a', 1)}','Archived center','{"lat":14.7,"lng":121.1}',now());
-    insert into public.waste_zones(id,barangay_id,name,deleted_at) values ('${uuid('f', 5)}','${uuid('a', 1)}','Archived zone',now());
-    insert into public.waste_collection_schedules(barangay_id,zone_id,day_of_week,start_time,end_time,waste_type,deleted_at)
-      values ('${uuid('a', 1)}','${uuid('f', 5)}',1,'08:00','10:00','biodegradable',now());
-    insert into public.incident_categories(id,barangay_id,name,is_trash_related) values ('${uuid('f', 6)}','${uuid('a', 1)}','Dumping',true);
+    insert into public.incident_categories(id,barangay_id,name) values ('${uuid('f', 6)}','${uuid('a', 1)}','Dumping');
     update public.incidents set deleted_at=now(),category_id='${uuid('f', 6)}' where barangay_id='${uuid('a', 1)}';
     update public.document_types set deleted_at=now() where barangay_id='${uuid('a', 1)}';
     insert into public.document_types(barangay_id,name,deleted_at) select '${uuid('a', 1)}','Archived service '||n,now()-interval '1 day' from generate_series(1,12) n;
@@ -185,7 +181,7 @@ try {
     const placeholder = document.querySelector('section[aria-label="Archived records loading"]');
     return (spinner && Number(getComputedStyle(spinner).opacity) > 0.9) || (placeholder && placeholder.getBoundingClientRect().height > 0);
   });
-  assert.equal(await archiveTabs.getByRole('link').count(), 13);
+  assert.equal(await archiveTabs.getByRole('link').count(), sections.length);
   await page.screenshot({ path: path.join(evidence, 'archives-tab-loading.png') });
   releaseNavigation();
   await page.waitForURL('**/archive/hub');
@@ -232,13 +228,6 @@ try {
   await page.getByRole('dialog').getByRole('heading', { name: 'Lifecycle document', exact: true }).waitFor();
   await page.getByRole('button', { name: 'Close', exact: true }).click();
   report.checks.push('Default entry, pagination, case-insensitive search, tenant isolation, details: passed');
-  await page.getByRole('navigation', { name: 'Archived record sections' }).getByRole('link', { name: 'Waste Management', exact: true }).click();
-  await page.getByRole('button', { name: 'Schedules', exact: true }).click();
-  await page.getByRole('table').getByText('Archived zone · biodegradable', { exact: true }).waitFor();
-  await page.getByRole('button', { name: 'Dumping reports', exact: true }).click();
-  await page.getByRole('table').getByText('Lifecycle incident', { exact: true }).waitFor();
-  await page.screenshot({ path: path.join(evidence, 'archives-waste.png') });
-  report.checks.push('Waste zones, schedules, and dumping reports: passed');
   await page.goto(`${base}/archive/announcements`);
   await page.screenshot({ path: path.join(evidence, 'archives-desktop.png') });
   await page.setViewportSize({ width: 390, height: 844 });
@@ -289,7 +278,7 @@ try {
   await browser?.close(); server?.kill();
   fs.writeFileSync(path.join(evidence, 'server.txt'), serverLog);
   try {
-    for (const table of ['admin_audit_log', 'payments', 'service_requests', 'incidents', 'medical_drives', 'document_types', 'announcements', 'emergency_information', 'evacuation_centers', 'waste_collection_schedules', 'waste_zones', 'incident_categories']) {
+    for (const table of ['admin_audit_log', 'payments', 'service_requests', 'incidents', 'medical_drives', 'document_types', 'announcements', 'emergency_information', 'evacuation_centers', 'incident_categories']) {
       if (table === 'medical_drives') sql(`delete from public.drive_registrations where drive_id in (select id from public.medical_drives where barangay_id in (${tenants}));`);
       sql(`delete from public.${table} where barangay_id in (${tenants});`);
     }

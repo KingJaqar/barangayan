@@ -26,7 +26,6 @@ export const operatingHoursSchema = z.object({
 export const featureFlagsSchema = z.object({
   allowGuestCheckIn: z.boolean(),
   requireIdVerification: z.boolean(),
-  enableWasteNotifications: z.boolean(),
   enableEmergencyAlerts: z.boolean(),
   enableAdminAuditLog: z.boolean().default(true),
 });

@@ -10,7 +10,6 @@ export const ARCHIVE_SECTIONS = [
   { key: 'incidents', label: 'Incident Reports', path: '/incident-reports' },
   { key: 'health', label: 'Health', path: '/health' },
   { key: 'applicants', label: 'Medical Applicants', path: '/health/applicants' },
-  { key: 'waste-management', label: 'Waste Management', path: '/waste-management' },
   { key: 'hub', label: 'Hub', path: '/hub' },
   { key: 'evacuation-centers', label: 'Evacuation Centers', path: '/evacuation-centers' },
   { key: 'households', label: 'Households & Residents', path: '/households-residents' },
@@ -21,14 +20,11 @@ export type ArchiveSection = typeof ARCHIVE_SECTIONS[number]['key'];
 export type ContentArchiveSection = Exclude<ArchiveSection, TableName>;
 export const archiveHref = (name: ArchiveSection) => `/archive/${name}`;
 
-export function contentArchiveConfig(name: ContentArchiveSection): BrowseConfig {
-  return {
-    sorts: [{ key: 'archived', label: 'Archived on', category: 'date', directions: ['asc', 'desc'], initialDirection: 'desc' }],
-    defaultSort: 'archived',
-    filters: name === 'waste-management'
-      ? { kind: { values: ['zones', 'schedules', 'incidents'], defaultValue: 'zones' } } : {},
-  };
-}
+export const CONTENT_ARCHIVE_CONFIG: BrowseConfig = {
+  sorts: [{ key: 'archived', label: 'Archived on', category: 'date', directions: ['asc', 'desc'], initialDirection: 'desc' }],
+  defaultSort: 'archived',
+  filters: {},
+};
 
 export interface ContentArchiveRow {
   id: string;

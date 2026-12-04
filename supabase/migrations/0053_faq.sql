@@ -192,8 +192,8 @@ values
   (
     '00000000-0000-0000-0000-00000000f010',
     '00000000-0000-0000-0000-000000000001',
-    'How do I register for waste collection services?',
-    'Visit the Waste Management section in the admin portal or contact your barangay office to confirm your zone and pickup schedule. Residents can view their zone schedule in the app under Services.',
+    'How can I find my waste collection schedule?',
+    'Contact your barangay office for current waste collection days and times.',
     'services',
     true,
     3,

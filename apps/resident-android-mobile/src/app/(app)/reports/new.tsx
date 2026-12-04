@@ -41,7 +41,6 @@ import { Spacing } from '@/constants/theme';
 import { useAuth } from '@/hooks/use-auth';
 import { useIncidentCategories } from '@/hooks/use-incident-categories';
 import { useProfile } from '@/hooks/use-profile';
-import { useWasteZones } from '@/hooks/use-waste-zones';
 import { useTheme } from '@/hooks/use-theme';
 import {
   type PickedImage,
@@ -183,7 +182,6 @@ function NewIncidentScreenContent() {
 
   const barangayId = profile?.barangay_id ?? null;
   const { categories, isLoading: catsLoading, error: catsError, retry: retryCategories } = useIncidentCategories(barangayId);
-  const { zones, isLoading: zonesLoading, error: zonesError, retry: retryZones } = useWasteZones(barangayId);
   // The resident's barangay boundary — passed to the location picker so residents can
   // only pin a spot inside it (mirrors the Maps tab / registration geofencing pattern).
   const boundary = (profile?.barangays?.boundary as Polygon | MultiPolygon | null) ?? null;
@@ -192,7 +190,6 @@ function NewIncidentScreenContent() {
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [categoryId, setCategoryId] = useState<string | null>(null);
-  const [zoneId, setZoneId] = useState<string | null>(null);
   const [photos, setPhotos] = useState<PickedImage[]>([]);
   const [location, setLocation] = useState<{ lat: number; lng: number } | null>(null);
   const [locationLabel, setLocationLabel] = useState('Detecting location…');
@@ -369,7 +366,6 @@ function NewIncidentScreenContent() {
       barangay_id:  barangayId,
       reporter_id:  session.user.id,
       category_id:  categoryId,
-      zone_id:      zoneId,
       title:        title.trim(),
       description:  description.trim() || null,
       photo_urls:   photoUrls,
@@ -415,44 +411,6 @@ function NewIncidentScreenContent() {
           {catsError ? <ReportSourceState message={catsError} retry={retryCategories} /> : !catsLoading && categories.length === 0 ? <ReportSourceState message="No incident categories are available. Contact your barangay." /> : catsLoading ? <ActivityIndicator color={theme.resident.accentText} /> :
             <CategoryPicker disabled={submitting || submitted} categories={categories} selectedId={categoryId} onSelect={setCategoryId} />}
         </View>
-        {/* ── Zone (trash/dumping reports only) ── */}
-        {categories.find((c) => c.id === categoryId)?.is_trash_related && (
-          <View>
-          <ThemedView type="backgroundElement" style={[styles.section, { borderColor: theme.resident.border }]}>
-            <ThemedText type="small" style={[styles.sectionLabel, { color: theme.resident.text }]}>
-              Collection Zone
-            </ThemedText>
-            <ThemedText type="small" themeColor="textSecondary">
-              Which zone is this in? Helps the barangay track dumping hotspots.
-            </ThemedText>
-            {zonesError ? <ReportSourceState message={zonesError} retry={retryZones} /> : zonesLoading ? <ThemedText>Loading zones…</ThemedText> : zones.length === 0 ? <ThemedText>No collection zones are available.</ThemedText> : null}
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={catStyles.row}>
-              {zones.map((zone) => {
-                const active = zoneId === zone.id;
-                return (
-                  <Pressable
-                    key={zone.id}
-                    disabled={submitting || submitted}
-                    onPress={() => setZoneId(active ? null : zone.id)}
-                    accessibilityRole="button"
-                    accessibilityState={{ selected: active }}
-                    style={({ pressed }) => [
-                      catStyles.chip,
-                      active
-                        ? { backgroundColor: theme.resident.accent }
-                        : { borderWidth: 1.5, borderColor: theme.resident.accentText },
-                      pressed && catStyles.chipPressed,
-                    ]}>
-                    <ThemedText type="small" style={{ color: active ? theme.resident.onAccent : theme.resident.accentText, fontWeight: '700' }}>
-                      {zone.name}
-                    </ThemedText>
-                  </Pressable>
-                );
-              })}
-            </ScrollView>
-          </ThemedView>
-          </View>
-        )}
 
 
         <View style={[styles.panel, { borderColor: theme.resident.border, backgroundColor: theme.resident.card }]}>

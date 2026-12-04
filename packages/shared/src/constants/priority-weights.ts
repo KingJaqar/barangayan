@@ -17,19 +17,3 @@ export const DEFAULT_VACCINATION_PRIORITY_WEIGHTS: PriorityWeightRule[] = [
   { key: 'comorbidity', label: 'Comorbidity (each, capped at 20 total)', points: 5 },
   { key: 'general_public', label: 'General Public', points: 0 },
 ];
-
-/**
- * Seed defaults for the Time-Decay Weighted Frequency Scoring config used by the
- * Trash/Illegal Dumping Mapping Module's `pg_cron` job (Module 9).
- */
-export interface TrashScoringConfig {
-  /** How many days until a report's contribution to a zone's score halves. */
-  halfLifeDays: number;
-  /** Score threshold at which a zone is flagged high-priority on the admin map. */
-  highPriorityThreshold: number;
-}
-
-export const DEFAULT_TRASH_SCORING_CONFIG: TrashScoringConfig = {
-  halfLifeDays: 14,
-  highPriorityThreshold: 5,
-};

@@ -19,7 +19,6 @@ export * from './lib/id-evidence';
 export * from './schemas/evacuation-center';
 export * from './schemas/routing-conditions';
 export * from './schemas/emergency-qr';
-export * from './schemas/waste-management';
 export * from './schemas/household';
 export * from './schemas/household-attendance';
 export * from './schemas/staff';
@@ -37,7 +36,6 @@ export * from './constants/official-roles';
 export * from './constants/priority-weights';
 export * from './constants/theme-colors';
 export * from './constants/theme-fonts';
-export * from './constants/waste-types';
 
 export * from './lib/supabase-client';
 export * from './lib/haversine';

@@ -1,6 +1,6 @@
 'use client';
 
-import type { CategoryRow, MapEvacuationMarker, MapIncidentMarker } from '@barangayan/shared';
+import { evacuationPinColorSchema, type CategoryRow, type MapEvacuationMarker, type MapIncidentMarker } from '@barangayan/shared';
 import type { MultiPolygon, Polygon } from 'geojson';
 import L from 'leaflet';
 import { MapPinOff } from 'lucide-react';
@@ -286,13 +286,16 @@ export function MapCanvas({
                   ))}
                 </MarkerClusterGroup>
               ) : (
-                visibleEvacuationMarkers.map((marker) => (
-                  <Marker key={marker.id} position={[marker.position.lat, marker.position.lng]} icon={evacuationIcon}>
-                    <Popup>
-                      <EvacuationPopupContent marker={marker} />
-                    </Popup>
-                  </Marker>
-                ))
+                visibleEvacuationMarkers.map((marker) => {
+                  const color = evacuationPinColorSchema.safeParse(marker.color).data;
+                  return (
+                    <Marker key={marker.id} position={[marker.position.lat, marker.position.lng]} icon={color ? createPinIcon(color) : evacuationIcon}>
+                      <Popup>
+                        <EvacuationPopupContent marker={marker} />
+                      </Popup>
+                    </Marker>
+                  );
+                })
               )}
             </LayerGroup>
 

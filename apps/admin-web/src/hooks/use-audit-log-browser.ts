@@ -6,7 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { entityTypeToModule, MODULE_ENTITY_TYPES, toNotification, type AdminAuditNotification, type ModuleKey } from '@/lib/audit-notifications';
 import { createSupabaseBrowserClient } from '@/lib/supabase/client';
 
-import type { AdminAuditAction, AdminAuditLogRow, AdminEntityType } from '@barangayan/shared';
+import type { AdminAuditAction, AdminAuditLogRow } from '@barangayan/shared';
 
 export interface AuditLogFilters {
   modules: Set<ModuleKey>;
@@ -73,7 +73,6 @@ export function matchesFilters(row: AdminAuditLogRow, filters: AuditLogFilters):
 
 interface CommonFilterable<T> {
   in(column: string, values: readonly unknown[]): T;
-  or(filters: string): T;
   gte(column: string, value: string): T;
   lte(column: string, value: string): T;
   ilike(column: string, pattern: string): T;
@@ -83,24 +82,9 @@ function applyCommonFilters<T extends CommonFilterable<T>>(query: T, filters: Au
   let q = query;
 
   if (filters.modules.size > 0) {
-    const entityTypes = new Set<AdminEntityType>();
+    const entityTypes = new Set<AdminAuditLogRow['entity_type']>();
     filters.modules.forEach((moduleKey) => MODULE_ENTITY_TYPES[moduleKey].forEach((et) => entityTypes.add(et)));
     q = q.in('entity_type', Array.from(entityTypes));
-
-    // `incident` rows are shared between Incident Reports and Waste Management
-    // (same table, split by metadata.source). Only need to refine when exactly
-    // one of the two is selected — if both are picked, their combined
-    // entity-type set already covers every incident row, no refinement needed.
-    const hasIncidentReports = filters.modules.has('incident-reports');
-    const hasWasteManagement = filters.modules.has('waste-management');
-    if (hasIncidentReports && !hasWasteManagement) {
-      // Legacy/no-metadata incident rows must count as "Incident Reports", not
-      // be silently dropped — NOT(x = 'waste_management') is NULL (excluded)
-      // for rows where metadata->>source is null, so it's spelled out explicitly.
-      q = q.or('entity_type.neq.incident,metadata->>source.is.null,metadata->>source.neq.waste_management');
-    } else if (hasWasteManagement && !hasIncidentReports) {
-      q = q.or('entity_type.neq.incident,metadata->>source.eq.waste_management');
-    }
   }
 
   if (filters.actionTypes.size > 0) q = q.in('action', Array.from(filters.actionTypes));

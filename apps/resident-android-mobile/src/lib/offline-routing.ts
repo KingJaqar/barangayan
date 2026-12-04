@@ -1,8 +1,8 @@
 /**
  * Durable offline routing store (DRRM weather-routing plan, phase R6).
  *
- * Keeps the active and previous routing packs, the latest compatible conditions snapshot and
- * the resident's local avoidance marks in document storage, independent of the 30-minute
+ * Keeps the active and previous routing packs, the latest compatible conditions snapshot in
+ * document storage, independent of the 30-minute
  * emergency cache. A new pack is staged and verified before a journaled pointer switch, so a
  * crash at any step recovers deterministically. Storage is injected, so this module stays
  * free of native code and runs under vitest.
@@ -10,19 +10,15 @@
 import { routingConditionsSnapshotSchema, type RoutingConditionsSnapshot } from '@barangayan/shared';
 import {
   ROUTING_CONFIG_VERSION,
-  distanceToPolylineMeters,
-  mapEdgesAcrossGraphs,
   prepareRoutingGraph,
   type CompiledRoutingConditions,
   type PreparedRoutingGraph,
   type RoutingCenter,
-  type RoutingEdge,
   type RoutingGraph,
   type RoutingPackManifest,
   type RoutingPackResource,
 } from '@barangayan/shared/src/lib/evacuation-routing';
 import {
-  ROUTE_SERVICE_LIMITS,
   parseRouteConditionsSnapshot,
   selectRouteConditions,
   type RouteSnapshotRejection,
@@ -44,8 +40,6 @@ export interface RoutingStorage {
   removeDirectory(path: string): Promise<void>;
   /** Moves a directory, replacing any existing destination. */
   moveDirectory(from: string, to: string): Promise<void>;
-  /** Moves a file, replacing any existing destination. */
-  moveFile(from: string, to: string): Promise<void>;
   /** Entry names in a directory; empty when it does not exist. */
   list(directory: string): Promise<string[]>;
   /** Lowercase hex SHA-256 of the text's UTF-8 bytes. */
@@ -193,6 +187,8 @@ export async function verifyPack(
 // ---------------------------------------------------------------------------------------
 
 export interface StoredConditions {
+  /** Pilot guidance paused after an incompatible response, including across offline restarts. */
+  pilotProblem?: 'graph_not_active' | 'snapshot_outdated';
   schemaVersion: 1;
   /** When this device last received the snapshot; separate from its publication time. */
   storedAt: string;
@@ -204,10 +200,13 @@ export function parseStoredConditions(text: string | null): StoredConditions | n
   const value = parseJson(text);
   if (!isRecord(value) || value.schemaVersion !== 1 || typeof value.storedAt !== 'string') return null;
   const snapshot = routingConditionsSnapshotSchema.safeParse(value.snapshot);
-  return snapshot.success ? { schemaVersion: 1, storedAt: value.storedAt, snapshot: snapshot.data } : null;
+  const problem = value.pilotProblem;
+  if (problem !== undefined && problem !== 'graph_not_active' && problem !== 'snapshot_outdated') return null;
+  return snapshot.success ? { schemaVersion: 1, storedAt: value.storedAt, snapshot: snapshot.data,
+    ...(problem ? { pilotProblem: problem } : {}) } : null;
 }
 
-export type ConditionsRejection = 'invalid' | 'other_area' | 'other_graph' | 'older';
+export type ConditionsRejection = 'invalid' | 'other_area' | 'other_graph' | 'older' | 'conflict';
 
 /**
  * Accepts a get_routing_conditions_snapshot response for `graphVersion`. A malformed response
@@ -220,127 +219,32 @@ export function acceptConditions(
   areaId: string,
   graphVersion: string,
   now: Date,
+  pilot = false,
 ): { ok: true; stored: StoredConditions } | { ok: false; reason: ConditionsRejection } {
   const parsed = routingConditionsSnapshotSchema.safeParse(raw);
   if (!parsed.success || parseRouteConditionsSnapshot(parsed.data) === null) return { ok: false, reason: 'invalid' };
   const snapshot = parsed.data;
   if (snapshot.areaId !== areaId) return { ok: false, reason: 'other_area' };
-  if (snapshot.graphVersion !== graphVersion) return { ok: false, reason: 'other_graph' };
+  if (snapshot.graphVersion !== graphVersion || (pilot && snapshot.graphStatus === 'active' && snapshot.activeGraphVersion !== graphVersion)) {
+    return { ok: false, reason: 'other_graph' };
+  }
   if (stored !== null && stored.snapshot.graphVersion === graphVersion && stored.snapshot.revision > snapshot.revision) {
     return { ok: false, reason: 'older' };
   }
+  if (pilot && stored?.snapshot.graphVersion === graphVersion && stored.snapshot.revision === snapshot.revision) {
+    // Response generation time may advance independently of the published routing revision.
+    if (JSON.stringify({ ...stored.snapshot, generatedAt: null }) !== JSON.stringify({ ...snapshot, generatedAt: null })) {
+      return { ok: false, reason: 'conflict' };
+    }
+  }
   return { ok: true, stored: { schemaVersion: 1, storedAt: now.toISOString(), snapshot } };
-}
-
-// ---------------------------------------------------------------------------------------
-// Local avoidance (plan section 4)
-// ---------------------------------------------------------------------------------------
-
-/** A resident's own blocked segment: both directions, this phone only, never a verified closure. */
-export interface LocalAvoidanceRecord {
-  id: string;
-  areaId: string;
-  /** Graph the edges belong to. */
-  graphVersion: string;
-  /** Copies of the blocked graph edges (source references and geometry) so the mark can be remapped onto any later graph. */
-  edges: RoutingEdge[];
-  name: string | null;
-  createdAt: string;
-}
-
-interface AvoidanceFile {
-  schemaVersion: 1;
-  records: LocalAvoidanceRecord[];
-}
-
-function isRoutingEdge(value: unknown): value is RoutingEdge {
-  if (!isRecord(value)) return false;
-  return (
-    typeof value.id === 'string' &&
-    typeof value.from === 'string' &&
-    typeof value.to === 'string' &&
-    Array.isArray(value.geometry) &&
-    value.geometry.every(point => Array.isArray(point) && point.length === 2 && point.every(n => typeof n === 'number' && Number.isFinite(n))) &&
-    typeof value.lengthMeters === 'number' &&
-    (value.name === null || typeof value.name === 'string') &&
-    typeof value.pedestrianAccess === 'string' &&
-    typeof value.stairs === 'boolean' &&
-    typeof value.bridge === 'boolean' &&
-    typeof value.sourceRef === 'string'
-  );
-}
-
-function isAvoidanceRecord(value: unknown): value is LocalAvoidanceRecord {
-  return (
-    isRecord(value) &&
-    typeof value.id === 'string' &&
-    typeof value.areaId === 'string' &&
-    typeof value.graphVersion === 'string' &&
-    Array.isArray(value.edges) &&
-    value.edges.length > 0 &&
-    value.edges.every(isRoutingEdge) &&
-    (value.name === null || typeof value.name === 'string') &&
-    typeof value.createdAt === 'string'
-  );
-}
-
-/** null when the file exists but cannot be read as a whole (it is then preserved, never overwritten). */
-export function parseAvoidance(text: string | null): LocalAvoidanceRecord[] | null {
-  if (text === null) return [];
-  const value = parseJson(text);
-  if (!isRecord(value) || value.schemaVersion !== 1 || !Array.isArray(value.records) || !value.records.every(isAvoidanceRecord)) return null;
-  return value.records;
-}
-
-export function serializeAvoidance(records: readonly LocalAvoidanceRecord[]): string {
-  const file: AvoidanceFile = { schemaVersion: 1, records: [...records] };
-  return JSON.stringify(file);
-}
-
-/** All marked edge ids, so they fit one connected route request as well (R5 limit). */
-export function avoidedEdgeIds(records: readonly LocalAvoidanceRecord[]): string[] {
-  return [...new Set(records.flatMap(record => record.edges.map(edge => edge.id)))].sort();
-}
-
-export const MAX_AVOIDED_SEGMENTS = ROUTE_SERVICE_LIMITS.maxAvoidEdgeIds;
-
-function graphView(graph: PreparedRoutingGraph): RoutingGraph {
-  return { version: graph.version, coverage: graph.coverage, nodes: graph.nodes, edges: graph.edges, barriers: graph.barriers, stationEdges: [] };
-}
-
-/**
- * Maps every mark onto `graph` by its stored source references and geometry. A mark whose
- * segments are not fully covered stays unchanged and is reported, never dropped (plan section 4).
- */
-export function remapAvoidance(
-  records: readonly LocalAvoidanceRecord[],
-  graph: PreparedRoutingGraph,
-): { records: LocalAvoidanceRecord[]; unresolvedIds: string[] } {
-  const view = graphView(graph);
-  const unresolvedIds: string[] = [];
-  const remapped = records.map(record => {
-    if (record.graphVersion === graph.version) {
-      if (!record.edges.every(edge => graph.edgeIndex.has(edge.id))) unresolvedIds.push(record.id);
-      return record;
-    }
-    const previous: RoutingGraph = { version: record.graphVersion, coverage: [], nodes: [], edges: record.edges, barriers: [], stationEdges: [] };
-    const mappings = mapEdgesAcrossGraphs(previous, view);
-    if (mappings.some(mapping => mapping.status === 'unresolved')) {
-      unresolvedIds.push(record.id);
-      return record;
-    }
-    const successorIds = [...new Set(mappings.flatMap(mapping => mapping.successorIds))].sort();
-    const edges = successorIds.map(id => graph.edges[graph.edgeIndex.get(id) as number]);
-    return { ...record, graphVersion: graph.version, edges };
-  });
-  return { records: remapped, unresolvedIds };
 }
 
 // ---------------------------------------------------------------------------------------
 // Routing inputs from the store
 // ---------------------------------------------------------------------------------------
 
-export type LocalConditionsProblem = 'no_conditions' | RouteSnapshotRejection;
+export type LocalConditionsProblem = 'no_conditions' | 'mode_pack_incompatible' | RouteSnapshotRejection;
 
 /**
  * Compiles the stored snapshot for the active graph (closure-only, stage 1). Refuses a snapshot
@@ -386,8 +290,6 @@ export const STORE_FILES = {
   state: 'state.json',
   conditions: 'conditions.json',
   conditionsNext: 'conditions.next.json',
-  avoidance: 'avoidance.json',
-  avoidanceNext: 'avoidance.next.json',
   packs: 'packs',
   staging: 'staging',
 } as const;
@@ -452,10 +354,8 @@ export async function recoverStore(storage: RoutingStorage, areaId: string): Pro
   const journal = state.journal;
   if (journal !== null) {
     if (journal.phase === 'committed') {
-      await promote(storage, STORE_FILES.avoidanceNext, STORE_FILES.avoidance);
       await promote(storage, STORE_FILES.conditionsNext, STORE_FILES.conditions);
     } else {
-      await storage.removeFile(STORE_FILES.avoidanceNext);
       await storage.removeFile(STORE_FILES.conditionsNext);
       if (journal.candidate.dir !== state.active?.dir && journal.candidate.dir !== state.previous?.dir) {
         await storage.removeDirectory(journal.candidate.dir);
@@ -490,19 +390,16 @@ export async function loadPackAt(
   return verified;
 }
 
-export type ActivationDeferral = 'conditions_unavailable' | RouteSnapshotRejection | 'avoidance_unresolved';
+export type ActivationDeferral = 'conditions_unavailable' | RouteSnapshotRejection;
 
 export type ActivationResult =
   | {
       status: 'activated';
       state: RoutingStoreState;
       pack: LoadedPack;
-      avoidance: LocalAvoidanceRecord[];
-      /** Marks that could not be mapped onto the new graph (only when nothing was active before). */
-      unresolvedAvoidanceIds: string[];
       conditions: StoredConditions | null;
     }
-  | { status: 'deferred'; reason: ActivationDeferral; unresolvedAvoidanceIds: string[] }
+  | { status: 'deferred'; reason: ActivationDeferral }
   | { status: 'rejected'; reason: PackRejection };
 
 export interface ActivationInput {
@@ -512,7 +409,6 @@ export interface ActivationInput {
   candidate: PackFiles;
   /** The verified active pack; null on first install or when no installed pack is usable. */
   current: LoadedPack | null;
-  avoidance: readonly LocalAvoidanceRecord[];
   conditions: StoredConditions | null;
   /** get_routing_conditions_snapshot for the candidate graph; rejects when unavailable. */
   fetchConditions: (graphVersion: string) => Promise<unknown>;
@@ -522,8 +418,8 @@ export interface ActivationInput {
 /**
  * Stages, verifies and activates a candidate pack. While a pack is active, activation needs
  * mappings for every known verified closure (a snapshot of the candidate graph that the area
- * has activated, with every closure mapped) and every local avoidance mark; otherwise it is
- * deferred and the current pack stays active (plan section 4).
+ * has activated, with every closure mapped). The current pack stays active when the candidate
+ * lacks compatible conditions.
  */
 export async function activatePack(input: ActivationInput): Promise<ActivationResult> {
   const { storage, areaId } = input;
@@ -532,23 +428,21 @@ export async function activatePack(input: ActivationInput): Promise<ActivationRe
   const candidatePack = verified.pack;
   const graphVersion = candidatePack.graph.version;
 
-  const remap = remapAvoidance(input.avoidance, candidatePack.graph);
   let nextConditions: StoredConditions | null = null;
   if (input.current !== null) {
-    if (remap.unresolvedIds.length > 0) return { status: 'deferred', reason: 'avoidance_unresolved', unresolvedAvoidanceIds: remap.unresolvedIds };
     if (input.conditions !== null) {
       let raw: unknown;
       try {
         raw = await input.fetchConditions(graphVersion);
       } catch {
-        return { status: 'deferred', reason: 'conditions_unavailable', unresolvedAvoidanceIds: [] };
+        return { status: 'deferred', reason: 'conditions_unavailable' };
       }
       const accepted = acceptConditions(null, raw, areaId, graphVersion, input.now());
-      if (!accepted.ok) return { status: 'deferred', reason: 'conditions_unavailable', unresolvedAvoidanceIds: [] };
+      if (!accepted.ok) return { status: 'deferred', reason: 'conditions_unavailable' };
       const snapshot = parseRouteConditionsSnapshot(accepted.stored.snapshot);
       const selection = snapshot === null ? null : selectRouteConditions(snapshot, candidatePack.graph, input.conditions.snapshot.revision);
-      if (selection === null) return { status: 'deferred', reason: 'conditions_unavailable', unresolvedAvoidanceIds: [] };
-      if (!selection.ok) return { status: 'deferred', reason: selection.reason, unresolvedAvoidanceIds: [] };
+      if (selection === null) return { status: 'deferred', reason: 'conditions_unavailable' };
+      if (!selection.ok) return { status: 'deferred', reason: selection.reason };
       nextConditions = accepted.stored;
     }
   }
@@ -561,8 +455,6 @@ export async function activatePack(input: ActivationInput): Promise<ActivationRe
   await storage.writeText(`${staging.dir}/graph.json`, input.candidate.graph);
   await storage.writeText(`${staging.dir}/map.json`, input.candidate.map);
   await storage.writeText(`${staging.dir}/manifest.json`, input.candidate.manifest);
-  const changedAvoidance = remap.records.some((record, i) => record !== input.avoidance[i]);
-  if (changedAvoidance) await storage.writeText(STORE_FILES.avoidanceNext, serializeAvoidance(remap.records));
   if (nextConditions !== null) await storage.writeText(STORE_FILES.conditionsNext, JSON.stringify(nextConditions));
 
   // Verify what actually reached storage, not what was meant to be written.
@@ -570,7 +462,6 @@ export async function activatePack(input: ActivationInput): Promise<ActivationRe
   const stagedCheck = staged === null ? null : await verifyPack(staged, text => storage.sha256(text), areaId);
   if (stagedCheck === null || !stagedCheck.ok) {
     await storage.removeDirectory(staging.dir);
-    await storage.removeFile(STORE_FILES.avoidanceNext);
     await storage.removeFile(STORE_FILES.conditionsNext);
     await writeState(storage, input.state);
     return { status: 'rejected', reason: stagedCheck?.ok === false ? stagedCheck.reason : 'missing' };
@@ -583,7 +474,6 @@ export async function activatePack(input: ActivationInput): Promise<ActivationRe
   const previous = input.state.active !== null && input.state.active.dir !== target.dir ? input.state.active : input.state.previous;
   const committed: RoutingStoreState = { schemaVersion: 1, areaId, active: target, previous, journal: { candidate: target, phase: 'committed' } };
   await writeState(storage, committed);
-  await promote(storage, STORE_FILES.avoidanceNext, STORE_FILES.avoidance);
   await promote(storage, STORE_FILES.conditionsNext, STORE_FILES.conditions);
   const done: RoutingStoreState = { ...committed, journal: null };
   await writeState(storage, done);
@@ -593,8 +483,6 @@ export async function activatePack(input: ActivationInput): Promise<ActivationRe
     status: 'activated',
     state: done,
     pack: stagedCheck.pack,
-    avoidance: remap.records,
-    unresolvedAvoidanceIds: remap.unresolvedIds,
     conditions: nextConditions ?? input.conditions,
   };
 }
@@ -611,11 +499,6 @@ export interface OpenedStore {
   pack: LoadedPack | null;
   packProblem: PackRejection | null;
   repair: PackRepair;
-  avoidance: LocalAvoidanceRecord[];
-  /** Marks that do not map onto the active graph; they stay stored and block routing until reviewed. */
-  unresolvedAvoidanceIds: string[];
-  /** The avoidance file existed but could not be read; it was set aside, not deleted. */
-  avoidanceUnreadable: boolean;
   conditions: StoredConditions | null;
 }
 
@@ -630,25 +513,17 @@ export interface OpenStoreInput {
 /**
  * Recovers any interrupted activation, then loads the active pack. A corrupt active pack is
  * reinstalled from the bundle when the bundle carries the same graph, otherwise the previous
- * pack is restored; restrictions and avoidance marks are kept either way (plan section 4).
+ * pack is restored; verified road conditions are kept either way (plan section 4).
  */
 export async function openStore(input: OpenStoreInput): Promise<OpenedStore> {
   const { storage, areaId } = input;
   let state = await recoverStore(storage, areaId);
 
-  let avoidance = parseAvoidance(await storage.readText(STORE_FILES.avoidance));
-  let avoidanceUnreadable = false;
-  if (avoidance === null) {
-    await storage.moveFile(STORE_FILES.avoidance, `avoidance.unreadable-${input.now().getTime()}.json`);
-    avoidance = [];
-    avoidanceUnreadable = true;
-  }
   const conditions = parseStoredConditions(await storage.readText(STORE_FILES.conditions));
 
   let pack: LoadedPack | null = null;
   let packProblem: PackRejection | null = null;
   let repair: PackRepair = 'none';
-  let unresolvedAvoidanceIds: string[] = [];
 
   if (state.active !== null) {
     const loaded = await loadPackAt(storage, state.active, areaId);
@@ -678,7 +553,6 @@ export async function openStore(input: OpenStoreInput): Promise<OpenedStore> {
         state,
         candidate: bundled,
         current: null,
-        avoidance,
         conditions,
         fetchConditions: () => Promise.reject(new Error('not needed without an active pack')),
         now: input.now,
@@ -687,7 +561,6 @@ export async function openStore(input: OpenStoreInput): Promise<OpenedStore> {
         repair = state.active === null ? 'installed' : 'reinstalled';
         state = installed.state;
         pack = installed.pack;
-        avoidance = installed.avoidance;
         packProblem = null;
       } else if (installed.status === 'rejected') {
         packProblem = installed.reason;
@@ -695,61 +568,5 @@ export async function openStore(input: OpenStoreInput): Promise<OpenedStore> {
     }
   }
 
-  if (pack !== null) {
-    const remap = remapAvoidance(avoidance, pack.graph);
-    const before = avoidance;
-    if (remap.records.some((record, i) => record !== before[i])) await storage.writeText(STORE_FILES.avoidance, serializeAvoidance(remap.records));
-    avoidance = remap.records;
-    unresolvedAvoidanceIds = remap.unresolvedIds;
-  }
-
-  return { state, pack, packProblem, repair, avoidance, unresolvedAvoidanceIds, avoidanceUnreadable, conditions };
-}
-
-// ---------------------------------------------------------------------------------------
-// Marking a segment
-// ---------------------------------------------------------------------------------------
-
-/** Taps further than this from every segment select nothing. */
-export const SEGMENT_PICK_RADIUS_METERS = 25;
-
-/** The segment nearest to a map tap, within SEGMENT_PICK_RADIUS_METERS. */
-export function nearestEdge(graph: PreparedRoutingGraph, point: { lat: number; lng: number }): RoutingEdge | null {
-  let best: RoutingEdge | null = null;
-  let bestDistance = SEGMENT_PICK_RADIUS_METERS;
-  for (const edge of graph.edges) {
-    const distance = distanceToPolylineMeters(point, edge.geometry);
-    if (distance <= bestDistance) {
-      best = edge;
-      bestDistance = distance;
-    }
-  }
-  return best;
-}
-
-export type AddAvoidanceResult =
-  | { ok: true; records: LocalAvoidanceRecord[] }
-  | { ok: false; reason: 'unknown_segment' | 'already_marked' | 'limit_reached' };
-
-export function addAvoidance(
-  records: readonly LocalAvoidanceRecord[],
-  graph: PreparedRoutingGraph,
-  edgeId: string,
-  id: string,
-  now: Date,
-): AddAvoidanceResult {
-  const index = graph.edgeIndex.get(edgeId);
-  if (index === undefined) return { ok: false, reason: 'unknown_segment' };
-  if (avoidedEdgeIds(records).includes(edgeId)) return { ok: false, reason: 'already_marked' };
-  if (avoidedEdgeIds(records).length >= MAX_AVOIDED_SEGMENTS) return { ok: false, reason: 'limit_reached' };
-  const edge = graph.edges[index];
-  const record: LocalAvoidanceRecord = {
-    id,
-    areaId: ROUTING_AREA_ID,
-    graphVersion: graph.version,
-    edges: [edge],
-    name: edge.name,
-    createdAt: now.toISOString(),
-  };
-  return { ok: true, records: [...records, record] };
+  return { state, pack, packProblem, repair, conditions };
 }

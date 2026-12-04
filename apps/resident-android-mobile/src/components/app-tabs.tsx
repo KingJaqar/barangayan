@@ -7,6 +7,7 @@ import Animated, { cancelAnimation, Easing, interpolateColor, useAnimatedStyle, 
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CountBadge } from '@/components/count-badge';
 import { DrrmTabIcon } from '@/components/drrm-tab-icon';
+import { FloatingTabHighlight } from '@/components/floating-tab-highlight';
 import { HomeTabIcon } from '@/components/home-tab-icon';
 import { ServicesTabIcon } from '@/components/services-tab-icon';
 import { ThemedText } from '@/components/themed-text';
@@ -15,9 +16,11 @@ import { useFontPreference } from '@/hooks/use-font-preference';
 import { useUnreadCounts } from '@/hooks/use-unread-counts';
 import { useFloatingTabInset } from '@/hooks/use-floating-tab-inset';
 import { useFloatingTabLayout } from '@/hooks/use-floating-tab-layout';
+import { useEmergencyMapHeader } from '@/hooks/use-emergency-map-header';
 import { useResidentReducedMotion } from '@/hooks/use-resident-reduced-motion';
 import { NavigationDiagnosticScreen } from '@/components/navigation-diagnostic-screen';
 import { beginDiagnosticNavigation, diagnosticRoute, navigationDiagnosticsAvailable, recordNavigationDiagnostic } from '@/lib/navigation-diagnostics';
+import { MAP_ATTRIBUTION_CLEARANCE } from '@/lib/map-presentation';
 
 const TABS = [
   { name: 'home', label: 'Home', icon: 'home' },
@@ -61,9 +64,13 @@ function FloatingTabBar({ state, navigation }: BottomTabBarProps) {
   const pathname = usePathname();
   const { activeReportsCount, resolvedUnreadCount } = useUnreadCounts();
   const { setBarHeight, barHeight, mapNavHidden, mapNavProgress } = useFloatingTabLayout();
+  const { active: emergencyMapActive } = useEmergencyMapHeader();
   const mapRoute = pathname === '/maps' || pathname === '/drrm' || pathname === '/home/emergency-info';
+  const hasMapAttribution = mapRoute && (pathname === '/maps' || emergencyMapActive);
+  const bottomPadding = Math.max(insets.bottom, 12);
   const hidden = mapRoute && mapNavHidden;
-  const barMotion = useAnimatedStyle(() => ({ transform: [{ translateY: mapRoute ? (mapNavProgress?.value ?? 0) * (barHeight + Math.max(insets.bottom, 12) + 8) : 0 }] }));
+  const slideBar = mapRoute && !emergencyMapActive;
+  const barMotion = useAnimatedStyle(() => ({ transform: [{ translateY: slideBar ? (mapNavProgress?.value ?? 0) * (barHeight + bottomPadding + 8) : 0 }] }));
   const reducedMotion = useResidentReducedMotion(true);
   const [width, setWidth] = useState(0);
   const { fontScale, width: windowWidth } = useWindowDimensions();
@@ -90,11 +97,16 @@ function FloatingTabBar({ state, navigation }: BottomTabBarProps) {
     opacity: opacity.value,
     transform: [{ translateX: position.value * width / TABS.length }],
   }));
-  if (!floatingInset) return null;
-  return <Animated.View pointerEvents={hidden ? 'none' : 'box-none'} accessibilityElementsHidden={hidden} importantForAccessibility={hidden ? 'no-hide-descendants' : 'auto'} style={[{
+  // Centers reserves space from the same visibility state as the bar.
+  if (!floatingInset || (emergencyMapActive && hidden)) return null;
+  // Clip the sliding tab bar above the attribution so it cannot cover the credit.
+  return <View pointerEvents="box-none" style={{
+    position: 'absolute', bottom: hasMapAttribution ? insets.bottom + MAP_ATTRIBUTION_CLEARANCE : 0, left: 0, right: 0,
+    overflow: hasMapAttribution ? 'hidden' : 'visible',
+  }}>
+  <Animated.View pointerEvents={hidden ? 'none' : 'box-none'} accessibilityElementsHidden={hidden} importantForAccessibility={hidden ? 'no-hide-descendants' : 'auto'} style={[{
     backgroundColor: 'transparent',
-    position: 'absolute', bottom: 0, left: 0, right: 0,
-    paddingBottom: Math.max(insets.bottom, 12),
+    paddingBottom: hasMapAttribution ? bottomPadding - insets.bottom : bottomPadding,
     paddingLeft: sidePadding + insets.left,
     paddingRight: sidePadding + insets.right,
     paddingTop: 8,
@@ -123,8 +135,7 @@ function FloatingTabBar({ state, navigation }: BottomTabBarProps) {
             });
           }}>{tab.label}</ThemedText>)}
       </View>
-      <Animated.View pointerEvents="none"
-        style={[styles.indicator, { width: width / TABS.length, backgroundColor: theme.resident.accentSoft }, indicator]} />
+      <FloatingTabHighlight style={[styles.indicator, { width: width / TABS.length }, indicator]} />
       {TABS.map((tab, index) => {
         const route = state.routes.find(route => route.name === tab.name);
         if (!route) return null;
@@ -149,7 +160,8 @@ function FloatingTabBar({ state, navigation }: BottomTabBarProps) {
         </Pressable>;
       })}
     </View>
-  </Animated.View>;
+  </Animated.View>
+  </View>;
 }
 
 function TabContent({ tab, active, showLabel, reducedMotion, badges }: { tab: (typeof TABS)[number]; active: boolean; showLabel: boolean; reducedMotion: boolean; badges: ReactNode }) {
@@ -179,7 +191,7 @@ function TabContent({ tab, active, showLabel, reducedMotion, badges }: { tab: (t
 }
 const styles = StyleSheet.create({
   bar: { flexDirection: 'row', padding: 6, borderWidth: 1, borderRadius: 30, elevation: 5, shadowColor: '#000', shadowOpacity: 0.1, shadowRadius: 10, shadowOffset: { width: 0, height: 3 } },
-  indicator: { position: 'absolute', top: 7, bottom: 7, left: 7, borderRadius: 24 },
+  indicator: { top: 7, bottom: 7, left: 7 },
   tab: { flex: 1, minWidth: 0, minHeight: 54, alignItems: 'center', justifyContent: 'center', gap: 2, paddingVertical: 8 },
   icon: { width: 24, height: 24 },
   label: { fontSize: 11, lineHeight: 16, textAlign: 'center' },

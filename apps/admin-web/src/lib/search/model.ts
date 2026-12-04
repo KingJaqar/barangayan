@@ -14,8 +14,6 @@ export const SEARCH_CATEGORIES = [
   { id: 'emergency', label: 'Emergency information', path: '/hub' },
   { id: 'centers', label: 'Evacuation centers', path: '/evacuation-centers' },
   { id: 'faq', label: 'Help articles', path: '/faq' },
-  { id: 'zones', label: 'Waste zones', path: '/waste-management' },
-  { id: 'schedules', label: 'Collection schedules', path: '/waste-management' },
 ] as const;
 
 export type SearchCategory = (typeof SEARCH_CATEGORIES)[number]['id'];
@@ -106,8 +104,6 @@ const PRESENTATION: Record<SearchCategory, { title: string; preview: string[]; m
   emergency: { title: 'title', preview: ['body'], meta: ['category'] },
   centers: { title: 'name', preview: ['address'], meta: ['capacity'] },
   faq: { title: 'question', preview: ['answer'], meta: ['category'] },
-  zones: { title: 'name', preview: ['description'], meta: [] },
-  schedules: { title: 'waste_type', preview: ['waste_zones.name', 'notes'], meta: ['start_time', 'end_time'] },
 };
 export function plainPreview(value: string) {
   return value.replace(/<[^>]*>/g, ' ').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/\*\*([^*]+)\*\*/g, '$1')
@@ -144,6 +140,5 @@ export const DETAIL_FIELDS: Record<SearchCategory, string[]> = {
   announcements: ['body', 'detailed_description', 'category', 'published_at'],
   services: ['description', 'fee_centavos', 'is_active'],
   emergency: ['body', 'content', 'category'], centers: ['address', 'capacity', 'current_occupancy', 'contact_number', 'facilities', 'availability', 'is_active'],
-  faq: ['answer', 'category', 'is_active'], zones: ['description'],
-  schedules: ['waste_zones.name', 'notes', 'day_of_week', 'start_time', 'end_time', 'is_active'],
+  faq: ['answer', 'category', 'is_active'],
 };

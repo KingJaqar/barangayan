@@ -11,6 +11,9 @@ fs.mkdirSync(out, { recursive: true });
 // Real MapView and React effects; synthetic native transport. Leaflet interactions
 // are covered separately by maps-presentation-ui and drrm-centers-ui.
 const adapters = {
+  'expo-router': `export const useIsFocused=()=>true;`,
+  '@/hooks/use-app-foreground': `export const useAppForeground=()=>true;`,
+  '@/lib/walking-pilot': `export const walkingPilot=false;`,
   'react-native': `import React from 'react';export const Platform={OS:'android'};export const StyleSheet={create:x=>x};export const View=({children})=><div>{children}</div>;export const Text=({children})=><span>{children}</span>;`,
   'react-native-webview': `import React,{useImperativeHandle}from'react';export const WebView=React.forwardRef((p,ref)=>{window.fixture.native=p;useImperativeHandle(ref,()=>({injectJavaScript(js){const data=js.match(/data: (.+) \\}/)[1];window.fixture.sent.push(JSON.parse(JSON.parse(data)))}}));return <div/>});`,
   '@/lib/navigation-diagnostics': `export const navigationDiagnosticsAvailable=false;export const mountDiagnosticOwner=()=>()=>{};export const recordNavigationDiagnostic=()=>{};`,
@@ -76,7 +79,7 @@ try {
   assert.equal(await page.evaluate(() => window.fixture.sent.filter(m => m.type === 'FIT_BOUNDARY').length), 2);
   await page.evaluate(() => window.fixture.native.onLoadStart?.());
   const beforeReload = await counts();
-  const reloadProps = { ...latest, markers: [{ ...props.markers[0], label: 'Latest during reload' }], userLocation: { position: { lat: 14.681, lng: 121.121 }, accuracyMeters: 8, pending: false }, route: [{ lat: 14.68, lng: 121.12 }, { lat: 14.681, lng: 121.121 }], roadMarks: { closures: [], avoided: [], selected: null }, showTiles: false };
+  const reloadProps = { ...latest, markers: [{ ...props.markers[0], label: 'Latest during reload' }], userLocation: { position: { lat: 14.681, lng: 121.121 }, accuracyMeters: 8, pending: false }, route: [{ lat: 14.68, lng: 121.12 }, { lat: 14.681, lng: 121.121 }], roadClosures: [], showTiles: false };
   await render(reloadProps);
   results.sentWhileReloading = (await counts()).SET_MARKERS - beforeReload.SET_MARKERS;
   if (!baseline) assert.deepEqual(await counts(), beforeReload);
@@ -89,6 +92,7 @@ try {
     assert.equal(await page.evaluate(() => window.fixture.sent.filter(m => m.type === 'SET_USER_LOCATION').at(-1).payload.accuracyMeters), 8);
     assert.equal(await page.evaluate(() => window.fixture.sent.filter(m => m.type === 'DRAW_ROUTE').at(-1).payload.points.length), 2);
     assert.equal(await page.evaluate(() => window.fixture.sent.filter(m => m.type === 'SET_TILES').at(-1).payload.enabled), false);
+    assert.deepEqual(await page.evaluate(() => window.fixture.sent.filter(m => m.type === 'SET_ROAD_CLOSURES').at(-1).payload), []);
     await page.evaluate(() => window.fixture.native.onRenderProcessGone());
     const afterFailure = await counts();
     await render(props); assert.deepEqual(await counts(), afterFailure);

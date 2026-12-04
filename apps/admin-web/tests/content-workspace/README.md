@@ -7,7 +7,7 @@ node apps/admin-web/tests/content-workspace/preview.mjs
 ```
 
 Open `http://127.0.0.1:4178`. The preview bundles the actual Services, Announcements,
-Waste Management, Hub, FAQ, and Evacuation Centers components with synthetic records. Navigation,
+Hub, FAQ, and Evacuation Centers components with synthetic records. Navigation,
 audit logging, and data adapters are replaced for this preview; database writes
 are disabled. It does not change the application's authentication or adapters.
 
@@ -25,7 +25,7 @@ This starts its own preview on an available port and uses synthetic saves that
 never contact a database. The ordinary preview still disables writes by default.
 Results and screenshots are written to `tmp/content-edit-dialog-checks/`.
 
-The suite covers all six screens, including both waste zone and schedule editors:
+The suite covers all five screens:
 
 - Centering, visible actions, internal scrolling, and field availability at
   desktop, 390px and 320px widths, and a short landscape viewport.
@@ -44,8 +44,8 @@ isolated frontend suite.
 
 ## Verified on 2026-10-13
 
-- Service search, announcement category filters, Hub categories, collection
-  status and schedule switching, and FAQ visibility and answer search.
+- Service search, announcement category filters, Hub categories,
+  and FAQ visibility and answer search.
 - Filter resets and zero-record empty states on all five screens.
 - Create-sheet draft retention, Escape dismissal, restored trigger focus,
   released scroll lock, and Tab wrapping inside the sheet.

@@ -9,7 +9,7 @@ import { MemberFormModal } from '../../src/app/(admin)/households-residents/memb
 import { ApplicantDetailModal } from '../../src/app/(admin)/health/applicants/applicant-detail-modal';
 import { QrInstructionsModal } from '../../src/app/(admin)/emergency-qr/qr-instructions-modal';
 import { ArchivedContentRecords } from '../../src/app/(admin)/archive/[screen]/content-records';
-import { contentArchiveConfig, type ContentArchiveSection } from '../../src/lib/admin-tables/archive-sections';
+import { CONTENT_ARCHIVE_CONFIG, type ContentArchiveSection } from '../../src/lib/admin-tables/archive-sections';
 import { parseBrowseState, queryIdentity } from '../../src/lib/admin-tables/browse-state';
 import { Header } from '../../src/components/admin/header';
 import { AdminSuggestions } from '../../src/components/admin/dropdown/admin-suggestions';
@@ -21,8 +21,8 @@ function Coverage() {
   const [reference, setReference] = useState('');
   if (mode === 'archive') {
     const name = (new URLSearchParams(location.search).get('section') ?? 'services') as ContentArchiveSection;
-    const state = parseBrowseState(new URLSearchParams(location.search), contentArchiveConfig(name));
-    return <ArchivedContentRecords name={name} label={name} requestedState={state} result={{ status: 'success', value: {
+    const state = parseBrowseState(new URLSearchParams(location.search), CONTENT_ARCHIVE_CONFIG);
+    return <ArchivedContentRecords label={name} requestedState={state} result={{ status: 'success', value: {
       state, queryIdentity: queryIdentity(state), total: 1, rows: [{ id: 'content-1', title: 'Fixture archived content', description: 'Read-only archive', archivedAt: '2026-10-14T08:00:00Z', details: {} }],
     } }} />;
   }

@@ -99,7 +99,8 @@ export function IncidentDetailModal({ incident, onClose, onChanged, onEditingCha
   const photos = incident.photo_urls ?? [];
   const loc = incident.location as { lat?: number; lng?: number } | null;
   const hasLocation = typeof loc?.lat === 'number' && typeof loc?.lng === 'number';
-  const mapsUrl = hasLocation ? `https://www.google.com/maps?q=${loc!.lat},${loc!.lng}` : null;
+  const mapsUrl = hasLocation && process.env.NEXT_PUBLIC_ROUTING_PILOT !== '1'
+    ? `https://www.google.com/maps?q=${loc.lat},${loc.lng}` : null;
 
   const inputClass =
     'w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm outline-none focus:border-[var(--accent)] dark:border-zinc-700 dark:bg-zinc-800';
@@ -292,9 +293,9 @@ export function IncidentDetailModal({ incident, onClose, onChanged, onEditingCha
                   &ldquo;{incident.specific_area_details}&rdquo;
                 </p>
               )}
-              {hasLocation && (
+              {mapsUrl && (
                 <a
-                  href={mapsUrl!}
+                  href={mapsUrl}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="mt-1 inline-flex items-center gap-1 text-sm font-medium text-[var(--accent)] hover:underline">

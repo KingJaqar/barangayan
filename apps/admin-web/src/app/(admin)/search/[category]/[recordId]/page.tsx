@@ -11,7 +11,7 @@ import styles from '@/components/admin/search/search.module.css';
 const LABELS: Record<string, string> = { 'profiles.full_name': 'Resident', 'profile.email': 'Email', 'profile.mobile_number': 'Mobile number',
   'service_requests.reference_number': 'Request number', 'service_requests.profiles.full_name': 'Resident', 'medical_drives.title': 'Health drive',
   'incident_categories.name': 'Incident category', 'document_types.name': 'Document', fee_centavos: 'Fee', amount_centavos: 'Amount',
-  id_verification_status: 'ID verification', is_active: 'Active', day_of_week: 'Collection day', 'waste_zones.name': 'Waste zone' };
+  id_verification_status: 'ID verification', is_active: 'Active' };
 function formatValue(key: string, value: string) {
   if (key.endsWith('_centavos')) return new Intl.NumberFormat('en-PH', { style: 'currency', currency: 'PHP' }).format(Number(value) / 100);
   if (key === 'day_of_week') return ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][Number(value)] ?? value;

@@ -12,6 +12,7 @@ fs.mkdirSync(out,{recursive:true});
 // adapters are synthetic; this is supplementary evidence, never Android qualification.
 const mocks={
  '@/global.css':'',
+ '@/lib/walking-pilot':'export const walkingPilot=false;',
  'react-native':`import {Animated as A,Platform as P,View as V,Pressable as B,AppState as S} from 'react-native-web';import React,{useEffect} from 'react';export * from 'react-native-web';export const Platform={...P,OS:'android'};export const View=React.forwardRef(({accessibilityElementsHidden,importantForAccessibility,...p},r)=><V {...p} ref={r} aria-hidden={accessibilityElementsHidden}/>);export const Pressable=React.forwardRef(({accessibilityState:s,...p},r)=><B {...p} ref={r} aria-checked={s?.checked} aria-selected={s?.selected} aria-expanded={s?.expanded} aria-busy={s?.busy} aria-disabled={s?.disabled}/>);export const AppState={...S,addEventListener:(event,fn)=>{window.fixture.appListeners.add(fn);return{remove:()=>window.fixture.appListeners.delete(fn)}}};export const Animated={...A,timing:(v,o)=>{window.fixture.durations.push(o.duration);return A.timing(v,{...o,useNativeDriver:false})}};`,
  'react-native-webview':`import React,{useEffect,useImperativeHandle,useMemo,useRef} from 'react';import {View} from 'react-native';export const WebView=React.forwardRef(({source,onMessage,style},ref)=>{const frame=useRef(null);const receive=useRef(onMessage);receive.current=onMessage;const html=useMemo(()=>source.html.replace('<head>','<head><script>window.ReactNativeWebView={postMessage(data){parent.postMessage({mapMessage:data},"*")}};<'+ '/script>'),[source.html]);useImperativeHandle(ref,()=>({injectJavaScript:js=>frame.current?.contentWindow.eval(js)}));useEffect(()=>{const fn=e=>{if(e.source===frame.current?.contentWindow&&e.data?.mapMessage){window.fixture.messages.push(JSON.parse(e.data.mapMessage));receive.current({nativeEvent:{data:e.data.mapMessage}})}};window.addEventListener('message',fn);return()=>window.removeEventListener('message',fn)},[]);return <View style={style}><iframe title="Synthetic native WebView" ref={frame} srcDoc={html} style={{border:0,position:'absolute',width:'100%',height:'100%'}}/></View>});`,
  'react-native-safe-area-context':`import React from 'react';import {View} from 'react-native';export const useSafeAreaInsets=()=>({top:0,bottom:window.fixture.systemBottom??0,left:0,right:0});export const SafeAreaView=({edges,...p})=><View {...p}/>;`,
@@ -20,7 +21,7 @@ const mocks={
  '@barangayan/shared':`export * from '${shared}/lib/point-in-polygon.ts';export * from '${shared}/lib/haversine.ts';export {FONT_OPTIONS,DEFAULT_FONT_ID} from '${shared}/constants/theme-fonts.ts';export {ACCENT_COLORS} from '${shared}/constants/theme-colors.ts';`,
  '@react-native-async-storage/async-storage':`export default{getItem:async k=>window.fixture.storage[k]??null,setItem:async(k,v)=>{window.fixture.storage[k]=v},removeItem:async k=>{delete window.fixture.storage[k]}};`,
  'expo-location':`export const getForegroundPermissionsAsync=async()=>({status:window.fixture.permission});export const requestForegroundPermissionsAsync=async()=>{window.fixture.permissionCalls++;return{status:window.fixture.permission}};export const getCurrentPositionAsync=async()=>{window.fixture.gpsCalls++;if(window.fixture.gpsError)throw Error('Synthetic GPS failure');return{coords:{latitude:14.68,longitude:121.12,accuracy:15}}};`,
- 'expo-router':`import {useEffect} from 'react';export const useFocusEffect=fn=>useEffect(fn,[fn]);`,
+ 'expo-router':`import {useEffect} from 'react';export const useFocusEffect=fn=>useEffect(fn,[fn]);export const useIsFocused=()=>true;`,
  '@/hooks/use-theme':`import {getResidentTheme} from '${root}/constants/resident-theme.ts';import {Colors} from '${root}/constants/theme.ts';export const useTheme=()=>({...Colors[window.fixture.mode],primary:window.fixture.accent,resident:getResidentTheme(window.fixture.mode,window.fixture.accent)});`,
  '@/hooks/use-theme-preference':`export const useThemePreference=()=>({scheme:window.fixture.mode});`,
  '@/hooks/use-font-preference':`export const useFontPreference=()=>({fontId:window.fixture.font});`,
@@ -31,7 +32,7 @@ const mocks={
  '@/lib/supabase':`export const supabase={from(table){const filters={};const q={select(){return q},is(){return q},order(){return q},eq(k,v){filters[k]=v;return q},in(k,v){filters[k]=v;return q},ilike(k,v){filters[k]=v;return q},then(resolve,reject){window.fixture.queries.push({table,filters});let rows=window.fixture[table]??[];if(table==='incidents'){if(filters.category_id)rows=rows.filter(r=>filters.category_id.includes(r.category_id));if(filters.title)rows=rows.filter(r=>r.title.toLowerCase().includes(filters.title.replaceAll('%','').toLowerCase()))}return Promise.resolve({data:rows,error:window.fixture.failTable===table?{message:'Synthetic source unavailable'}:null}).then(resolve,reject)}};return q},channel(name){const ch={name,on(){return ch},subscribe(){window.fixture.channels.push(name);return ch}};return ch},removeChannel(ch){window.fixture.channels=window.fixture.channels.filter(n=>n!==ch.name);return Promise.resolve()}};`,
 };
 mocks['react-native']+=`export const Keyboard={metrics:()=>window.fixture.keyboardFrame,addListener:(event,fn)=>{const listeners=(window.fixture.keyboardListeners??={})[event]??=new Set();listeners.add(fn);return{remove:()=>listeners.delete(fn)}}};`;
-await build({stdin:{contents:`import React from 'react';import{createRoot}from'react-dom/client';import{FloatingTabLayoutProvider}from'@/hooks/use-floating-tab-layout';import Maps from '${root}/app/(app)/maps/index.tsx';import{MapView}from'${root}/components/map-view.tsx';let generation=0;const root=createRoot(document.getElementById('root'));window.render=(remount=false)=>{if(remount)generation++;root.render(window.fixture.wrapper?<MapView key={generation} {...window.fixture.wrapper} onMarkerTap={id=>window.fixture.callbacks.push(['marker',id])} onMapTap={window.fixture.routing?pos=>window.fixture.callbacks.push(['route',pos]):null} onBackgroundTap={()=>window.fixture.callbacks.push(['background'])} onPickerMoved={pos=>window.fixture.callbacks.push(['picker',pos])} onPickerRejected={pos=>window.fixture.callbacks.push(['rejected',pos])}/>:<FloatingTabLayoutProvider><Maps key={generation}/></FloatingTabLayoutProvider>)};window.render();`,resolveDir:app,loader:'tsx'},bundle:true,define:{global:'globalThis'},format:'iife',platform:'browser',outfile:path.join(out,'bundle.js'),jsx:'automatic',plugins:[{name:'adapters',setup(b){b.onResolve({filter:/.*/},a=>{if(Object.hasOwn(mocks,a.path))return{path:a.path,namespace:'adapter'};if(a.path.startsWith('@/'))return{path:path.join(app,'src',a.path.slice(2))+ (fs.existsSync(path.join(app,'src',a.path.slice(2))+'.tsx')?'.tsx':'.ts')}});b.onLoad({filter:/.*/,namespace:'adapter'},a=>({contents:mocks[a.path],loader:'tsx',resolveDir:app}))}}]});
+await build({stdin:{contents:`import React from 'react';import{createRoot}from'react-dom/client';import{FloatingTabLayoutProvider}from'@/hooks/use-floating-tab-layout';import Maps from '${root}/app/(app)/maps/index.tsx';import{MapView}from'${root}/components/map-view.tsx';let generation=0;const root=createRoot(document.getElementById('root'));window.render=(remount=false)=>{if(remount)generation++;root.render(window.fixture.wrapper?<MapView key={generation} {...window.fixture.wrapper} onMarkerTap={id=>window.fixture.callbacks.push(['marker',id])} onBackgroundTap={()=>window.fixture.callbacks.push(['background'])} onPickerMoved={pos=>window.fixture.callbacks.push(['picker',pos])} onPickerRejected={pos=>window.fixture.callbacks.push(['rejected',pos])}/>:<FloatingTabLayoutProvider><Maps key={generation}/></FloatingTabLayoutProvider>)};window.render();`,resolveDir:app,loader:'tsx'},bundle:true,define:{global:'globalThis'},format:'iife',platform:'browser',outfile:path.join(out,'bundle.js'),jsx:'automatic',plugins:[{name:'adapters',setup(b){b.onResolve({filter:/.*/},a=>{if(Object.hasOwn(mocks,a.path))return{path:a.path,namespace:'adapter'};if(a.path.startsWith('@/'))return{path:path.join(app,'src',a.path.slice(2))+ (fs.existsSync(path.join(app,'src',a.path.slice(2))+'.tsx')?'.tsx':'.ts')}});b.onLoad({filter:/.*/,namespace:'adapter'},a=>({contents:mocks[a.path],loader:'tsx',resolveDir:app}))}}]});
 const browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE??'C:/Program Files/BraveSoftware/Brave-Browser/Application/brave.exe'});const page=await browser.newPage({viewport:{width:400,height:760}});const diagnostics=[];const passed=[];
 page.on('pageerror',e=>diagnostics.push(e.message));page.on('console',m=>{if(['warning','error'].includes(m.type()))diagnostics.push(m.text())});
 await page.route('**/*tile.openstreetmap.org/**',route=>route.fulfill({status:200,contentType:'image/png',body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aMZkAAAAASUVORK5CYII=','base64')}));
@@ -46,7 +47,7 @@ try{
  await frame().locator('[title="Synthetic first incident"]').waitFor();
  assert.equal(await page.evaluate(()=>window.fixture.navHidden),true);
  const hiddenReveal=await page.getByRole('button',{name:'Show bottom tabs',exact:true}).boundingBox();
- assert(Math.abs(page.viewportSize().height-hiddenReveal.y-hiddenReveal.height-12)<=1);
+ assert(Math.abs(page.viewportSize().height-hiddenReveal.y-hiddenReveal.height-24)<=1);
  const hiddenControls=await page.getByRole('button',{name:'Zoom in',exact:true}).boundingBox();
  await page.getByRole('button',{name:'Show bottom tabs',exact:true}).click();
  assert.equal(await page.evaluate(()=>window.fixture.navHidden),false);
@@ -56,16 +57,20 @@ try{
  for(const systemBottom of [0,24,48]){
   await render({systemBottom,inset:80+systemBottom});
   const reveal=await page.getByRole('button',{name:'Show bottom tabs',exact:true}).boundingBox();
-  assert(Math.abs(page.viewportSize().height-reveal.y-reveal.height-systemBottom-12)<=1);
+  assert(Math.abs(page.viewportSize().height-reveal.y-reveal.height-systemBottom-24)<=1);
+  await frame().waitForFunction(bottom => document.querySelector('.leaflet-control-attribution').style.marginBottom === bottom + 'px', systemBottom);
   for(const label of ['Show bottom tabs','Hide bottom tabs']){
    const chevron=await page.getByRole('button',{name:label,exact:true}).boundingBox();
    const zoom=await page.getByRole('button',{name:'Zoom in',exact:true}).boundingBox();
+   const credit=await frame().locator('.leaflet-control-attribution').boundingBox();
+   assert(Math.abs(page.viewportSize().height-credit.y-credit.height-systemBottom)<=1,'attribution stays at the bottom safe area');
+   assert(chevron.y+chevron.height<=credit.y,'chevron leaves room for attribution');
    assert(zoom.y+zoom.height+12<=chevron.y,'map controls stay above the chevron');
    await page.getByRole('button',{name:label,exact:true}).click();
   }
  }
  await render({systemBottom:0,inset:80});
- passed.push('0/24/48dp system navigation insets: chevron clears navigation by 12dp; map controls stay clear with tabs hidden and visible');
+ passed.push('0/24/48dp system navigation insets: attribution stays fixed below the chevron with tabs hidden and visible');
  await page.getByRole('button',{name:'Show bottom tabs',exact:true}).click();
  await frame().evaluate(()=>map.fire('click',{latlng:L.latLng(14.68,121.12)}));
  await page.getByRole('button',{name:'Show bottom tabs',exact:true}).waitFor();
@@ -77,7 +82,7 @@ try{
  await frame().waitForFunction(()=>map.getZoom()===17);assert.equal(await frame().locator('[title="Synthetic first incident"]').evaluate(e=>e.style.width),'40px');
  await frame().locator('[title="Synthetic second incident"]').click();await page.getByText('Synthetic second incident',{exact:true}).waitFor();
  await page.getByRole('button',{name:'Close selected location'}).click();await page.getByRole('button',{name:'Zoom in',exact:true}).waitFor();
- assert.equal(await page.evaluate(()=>window.fixture.messages.filter(m=>m.type==='MAP_TAPPED'||m.type==='PICKER_MOVED').length),0);
+ assert.equal(await page.evaluate(()=>window.fixture.messages.filter(m=>m.type==='PICKER_MOVED').length),0);
  passed.push('actual Leaflet zoom/selected pin/500ms target and latest card; no picker/routing event from selection or close');
  for(let i=0;i<5;i++){await frame().locator('[title="Synthetic first incident"]').click();await page.getByRole('button',{name:'Close selected location'}).waitFor();await frame().evaluate(()=>map.fire('click',{latlng:L.latLng(14.68,121.12)}));await page.getByRole('button',{name:'Zoom in',exact:true}).waitFor()}
  passed.push('five marker/background-dismiss cycles return operable controls');
@@ -176,12 +181,11 @@ try{
  await frame().evaluate(()=>map.fire('click',{latlng:L.latLng(14.681,121.121)}));await page.waitForFunction(()=>window.fixture.callbacks.some(c=>c[0]==='picker'));
  await frame().evaluate(()=>map.fire('click',{latlng:L.latLng(0,0)}));await page.waitForFunction(()=>window.fixture.callbacks.some(c=>c[0]==='rejected'));
  assert.deepEqual(await frame().evaluate(()=>{const p=pickerMarker.getLatLng();return[p.lat,p.lng]}),[14.681,121.121]);
- await render({routing:true},false);await page.waitForTimeout(100);await frame().evaluate(()=>map.fire('click',{latlng:L.latLng(14.682,121.122)}));await page.waitForFunction(()=>window.fixture.callbacks.some(c=>c[0]==='route'));
  assert.equal(await page.evaluate(()=>window.fixture.callbacks.filter(c=>c[0]==='background').length),0);
- assert.equal(await frame().locator('.leaflet-control-zoom').count(),1);passed.push('legacy picker accepts/rejects/snaps correctly; routing priority; no background event; default zoom controls retained');
- await render({routing:false,wrapper:{markers:[],showTiles:false,packMap:{type:'FeatureCollection',features:[{type:'Feature',properties:{layer:'road',kind:'residential',walkable:true},geometry:{type:'LineString',coordinates:[[121.11,14.67],[121.12,14.68]]}}]},roadMarks:{closures:[[[121.11,14.67],[121.12,14.68]]],avoided:[],selected:null},route:[{lat:14.67,lng:121.11},{lat:14.68,lng:121.12}],routePadding:{top:100,bottom:100}}},true);
+ assert.equal(await frame().locator('.leaflet-control-zoom').count(),1);passed.push('legacy picker accepts/rejects/snaps correctly; no background event; default zoom controls retained');
+ await render({wrapper:{markers:[],showTiles:false,packMap:{type:'FeatureCollection',features:[{type:'Feature',properties:{layer:'road',kind:'residential',walkable:true},geometry:{type:'LineString',coordinates:[[121.11,14.67],[121.12,14.68]]}}]},roadClosures:[[[121.11,14.67],[121.12,14.68]]],route:[{lat:14.67,lng:121.11},{lat:14.68,lng:121.12}],routePadding:{top:100,bottom:100}}},true);
  await frame().waitForFunction(()=>typeof map!=='undefined'&&map!==null&&basemapLayer.getLayers().length===1&&routeLayer.getLayers().length===1);
- assert.equal(await frame().evaluate(()=>map.hasLayer(tileLayer)),false);assert.equal(await frame().evaluate(()=>roadMarksLayer.getLayers().length),1);
+ assert.equal(await frame().evaluate(()=>map.hasLayer(tileLayer)),false);assert.equal(await frame().evaluate(()=>roadClosuresLayer.getLayers().length),1);
  passed.push('offline vector basemap/route/closures render without tiles; shared/public default path preserved');
  await render({wrapper:{markers:[]}},true);await page.waitForTimeout(100);assert.equal(await page.evaluate(()=>window.fixture.channels.length),0);assert.equal(await page.evaluate(()=>window.fixture.appListeners.size),0);
  const baselineWarnings=['props.pointerEvents is deprecated. Use style.pointerEvents','"shadow*" style props are deprecated. Use "boxShadow"'];const unexpected=diagnostics.filter(m=>!baselineWarnings.some(w=>m.includes(w)));assert.deepEqual(unexpected,[]);

@@ -15,6 +15,8 @@ export const EVACUATION_CENTER_FACILITIES = [
 
 export type EvacuationCenterFacility = (typeof EVACUATION_CENTER_FACILITIES)[number];
 
+export const evacuationPinColorSchema = z.string().regex(/^#[0-9a-f]{6}$/i, 'Choose a valid map pin color.');
+
 export const evacuationCenterSchema = z.object({
   name: z.string().min(1, 'Name is required').max(200),
   address: z.string().max(500).optional().or(z.literal('')),
@@ -25,6 +27,7 @@ export const evacuationCenterSchema = z.object({
   is_active: z.boolean().optional().default(true),
   contact_number: z.string().max(50).optional().or(z.literal('')),
   facilities: z.array(z.enum(EVACUATION_CENTER_FACILITIES)).optional().default([]),
+  pin_color: evacuationPinColorSchema.nullish(),
   verified: z.boolean().optional().default(false),
 });
 

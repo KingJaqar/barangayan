@@ -151,6 +151,7 @@ export function useEvacuationCenters(options: {
     position: c.position,
     kind: 'evacuation',
     label: c.name,
+    color: c.pin_color,
   }));
 
   return { centers, markers, isLoading, error, refetch: doFetch, isOffline };

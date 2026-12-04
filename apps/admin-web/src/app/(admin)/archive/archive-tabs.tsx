@@ -9,13 +9,13 @@ import { Spinner } from '@/components/loading/spinner';
 import { MedicalApplicantIcon } from '@/components/admin/medical-applicant-icon';
 import { HouseholdResidentsIcon } from '@/components/admin/household-residents-icon';
 import { Building2, FileText, Heart, Mail, MapPin, Megaphone, ReceiptText,
-  Recycle, TriangleAlert, UserRoundCog, UsersRound, type LucideIcon } from 'lucide-react';
+  TriangleAlert, UserRoundCog, UsersRound, type LucideIcon } from 'lucide-react';
 import type { ArchiveSection } from '@/lib/admin-tables/archive-sections';
 
 const SECTION_ICONS: Record<ArchiveSection, LucideIcon> = {
   services: FileText, announcements: Megaphone, requests: Mail, transactions: ReceiptText,
   residents: UsersRound, incidents: TriangleAlert, health: Heart, applicants: MedicalApplicantIcon,
-  'waste-management': Recycle, hub: Building2, 'evacuation-centers': MapPin,
+  hub: Building2, 'evacuation-centers': MapPin,
   households: HouseholdResidentsIcon, staff: UserRoundCog,
 };
 

@@ -15,6 +15,8 @@ fs.mkdirSync(out, { recursive: true });
 // Actual card, foreground/clock stores, route hooks and clearance provider. Only
 // navigation/native events, transport and the solver boundary are controlled here.
 const mocks = {
+  '@/lib/offline-routing-storage': `export const bundledPilotModeData=()=>{throw Error('Mode pack outside pilot')};`,
+  '@/lib/walking-pilot': 'export const walkingPilot = false, modePilotDigest = null;',
   'expo-router': `import React,{createContext,useContext} from 'react';export const Focus=createContext(false),Path=createContext('/home');export const useIsFocused=()=>useContext(Focus);export const usePathname=()=>useContext(Path);`,
   'react-native': `export * from 'react-native-web';export const AppState={get currentState(){return window.fx.appState},addEventListener:(_,fn)=>{window.fx.appListeners.add(fn);return{remove:()=>window.fx.appListeners.delete(fn)}}};export const Keyboard={isVisible:()=>window.fx.keyboard,addListener:(name,fn)=>{window.fx.keyboardListeners[name]=fn;return{remove:()=>delete window.fx.keyboardListeners[name]}}};`,
   'react-native-safe-area-context': `export const useSafeAreaInsets=()=>({top:24,bottom:24,left:0,right:0});`,
@@ -27,8 +29,8 @@ const mocks = {
   '@/hooks/use-resident-reduced-motion': `export const useResidentReducedMotion=()=>true;`,
   '@/hooks/use-auth': `export const useAuth=()=>({session:window.fx.userId?{user:{id:window.fx.userId}}:null});`,
   '@/lib/supabase': `export const supabase={rpc:(name,args)=>({abortSignal:signal=>{const f=window.fx;const call={id:args.p_request_id,user:f.userId,signal};f.slaCalls.push(call);const data={request:{...f.request},pauses:[],evaluated_at:f.at};const reply=()=>({data:f.malformed?{}:data,error:f.failure?{}:null});return f.hold?new Promise(resolve=>f.slaPending.push({call,resolve:()=>resolve(reply())})):Promise.resolve(reply())}})};`,
-  '@/lib/offline-routing': `export const avoidedEdgeIds=rows=>rows.map(r=>r.id);export const localRoutingInputs=(graph,snapshot)=>{window.fx.compilations++;return snapshot===null?{ok:false,problem:'no_conditions'}:{ok:true,conditions:snapshot,centers:[]}};`,
-  '@barangayan/shared/src/lib/evacuation-routing': `export const ROUTING_PROFILES={'ampid-fine':{}};export const planEvacuationRouteAsync=(input,options)=>new Promise((resolve,reject)=>window.fx.localJobs.push({input,options,resolve:()=>resolve(window.routeResult(input.request.origin.revision)),reject}));`,
+  '@/lib/offline-routing': `export const localRoutingInputs=(graph,snapshot)=>{window.fx.compilations++;return snapshot===null?{ok:false,problem:'no_conditions'}:{ok:true,conditions:snapshot,centers:[]}};`,
+  '@barangayan/shared/src/lib/evacuation-routing': `export const ROUTING_PROFILES={'ampid-fine':{}};export const planPilotRoutes=()=>{throw Error('Mode job outside pilot')};export const planRankedWalkingRoutes=()=>{throw Error('Ranked job outside pilot')};export const planEvacuationRouteAsync=(input,options)=>new Promise((resolve,reject)=>window.fx.localJobs.push({input,options,resolve:()=>resolve(window.routeResult(input.request.origin.revision)),reject}));export const planVerifiedWalkingRoutes=planEvacuationRouteAsync;`,
   '@barangayan/shared/src/lib/connected-route-client': `export const CONNECTED_ROUTE_DEADLINE_MS=10000;export const requestConnectedRoute=call=>new Promise(resolve=>window.fx.connectedCalls.push({call,resolve:outcome=>resolve(outcome??{kind:'route',result:window.routeResult(call.request.origin.revision),service:{}})}));`,
 };
 await build({
@@ -69,7 +71,7 @@ try {
       slaCalls: [], slaPending: [], hold: false, failure: false, malformed: false, at: '2026-10-23T00:15:00Z',
       request: { timing_model: 'agency_minutes_v1', sla_state: 'running', target_minutes_snapshot: 30, created_at: '2026-10-23T00:00:00Z', accepted_at: '2026-10-23T00:00:00Z', ready_at: null, released_at: null, cancelled_at: null },
       routeActive: false, compilations: 0, localJobs: [], connectedCalls: [],
-      routeOptions: { pack: { graph: { version: 'graph-a' } }, conditions: { snapshot: { revision: 1 } }, avoidance: [], origin: { lat: 14.68, lng: 121.11, accuracyMeters: 5, revision: 1 }, centerId: 'center-a', originEdgeId: null, internetUnreachable: false },
+      routeOptions: { pack: { graph: { version: 'graph-a' } }, conditions: { snapshot: { revision: 1 } }, origin: { lat: 14.68, lng: 121.11, accuracyMeters: 5, revision: 1 }, centerId: 'center-a', originEdgeId: null, travelMode: 'walking', internetUnreachable: false },
       intervals: new Map(),
     };
     const start = window.setInterval, stop = window.clearInterval;

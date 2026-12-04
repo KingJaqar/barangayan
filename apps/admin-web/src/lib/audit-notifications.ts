@@ -1,8 +1,8 @@
-import { entityTypeToCategory, type AdminAuditLogCategory, type AdminAuditLogRow, type AdminEntityType } from '@barangayan/shared';
+import { entityTypeToCategory, type AdminAuditLogCategory, type AdminAuditLogRow } from '@barangayan/shared';
 import { requestRecordHref } from './request-record-link';
 
 // ---------------------------------------------------------------------------
-// Module concept — finer-grained than the 9-category settings toggle, used
+// Module concept — finer-grained than the category settings toggle, used
 // only to drive the notification bell/drawer filters (one bucket per admin
 // nav section). Deliberately separate from `AdminAuditLogCategory`: that one
 // stays coarse (it's what admins opt in/out of in Settings), this one is for
@@ -18,7 +18,6 @@ export type ModuleKey =
   | 'incident-reports'
   | 'health'
   | 'health-applicants'
-  | 'waste-management'
   | 'hub'
   | 'evacuation-centers'
   | 'evacuation-routing'
@@ -49,7 +48,6 @@ export const MODULE_ORDER: ModuleKey[] = [
   'incident-reports',
   'health',
   'health-applicants',
-  'waste-management',
   'hub',
   'evacuation-centers',
   'evacuation-routing',
@@ -72,7 +70,6 @@ export const MODULE_META: Record<ModuleKey, ModuleInfo> = {
   'incident-reports': { label: 'Incident Reports', href: '/incident-reports' },
   health: { label: 'Health', href: '/health' },
   'health-applicants': { label: 'Medical Applicants', href: '/health' },
-  'waste-management': { label: 'Waste Management', href: '/waste-management' },
   hub: { label: 'Hub', href: '/hub' },
   'evacuation-centers': { label: 'Evacuation Centers', href: '/evacuation-centers' },
   'evacuation-routing': { label: 'Evacuation Routing', href: '/evacuation-routing' },
@@ -86,15 +83,7 @@ export const MODULE_META: Record<ModuleKey, ModuleInfo> = {
   system: { label: 'System (Login/Logout)', href: null },
 };
 
-/**
- * Reverse of `entityTypeToModule` — which entity types feed a given module's
- * filter. `incident` deliberately appears under both `incident-reports` and
- * `waste-management` (same table, disambiguated by `metadata.source` at query
- * time — see `use-audit-log-browser.ts`), so a plain `.in('entity_type', …)`
- * lookup alone can't fully separate the two; callers needing that precision
- * layer on the `metadata->>source` check themselves.
- */
-export const MODULE_ENTITY_TYPES: Record<ModuleKey, AdminEntityType[]> = {
+export const MODULE_ENTITY_TYPES: Record<ModuleKey, AdminAuditLogRow['entity_type'][]> = {
   services: ['document_type'],
   announcements: ['announcement'],
   requests: ['service_request'],
@@ -103,7 +92,6 @@ export const MODULE_ENTITY_TYPES: Record<ModuleKey, AdminEntityType[]> = {
   'incident-reports': ['incident'],
   health: ['medical_drive'],
   'health-applicants': ['drive_registration'],
-  'waste-management': ['waste_zone', 'waste_schedule', 'incident'],
   hub: ['emergency_information'],
   'evacuation-centers': ['evacuation_center'],
   'evacuation-routing': ['road_closure', 'routing_area'],
@@ -114,24 +102,12 @@ export const MODULE_ENTITY_TYPES: Record<ModuleKey, AdminEntityType[]> = {
   'terms-privacy': ['site_content'],
   'about-us': ['about_us', 'developer_profile'],
   settings: ['settings'],
-  system: ['system'],
+  // Retired entities remain readable in the historical audit log.
+  system: ['system', 'waste_zone', 'waste_schedule'],
 };
 
-/**
- * Maps an audit-log row to the module it should file under. Nearly all
- * entity types map 1:1; `incident` is the one ambiguous case (logged both
- * from Incident Reports and from Waste Management's dumping-incident table,
- * same underlying `incidents` row) — callers logging from the waste side
- * must pass `metadata: { source: 'waste_management' }` for this to resolve
- * correctly.
- *
- * Written as an exhaustive switch on purpose: the `never` default branch
- * means adding a new `AdminEntityType` to the shared schema without adding
- * a case here fails the build, instead of silently defaulting into the
- * wrong filter bucket.
- */
-export function entityTypeToModule(row: Pick<AdminAuditLogRow, 'entity_type' | 'metadata'>): ModuleKey {
-  const entityType = row.entity_type as AdminEntityType;
+export function entityTypeToModule(row: Pick<AdminAuditLogRow, 'entity_type'>): ModuleKey {
+  const entityType = row.entity_type;
   switch (entityType) {
     case 'service_request':
       return 'requests';
@@ -143,17 +119,12 @@ export function entityTypeToModule(row: Pick<AdminAuditLogRow, 'entity_type' | '
       return 'announcements';
     case 'resident':
       return 'residents';
-    case 'incident': {
-      const source = (row.metadata as Record<string, unknown> | null)?.source;
-      return source === 'waste_management' ? 'waste-management' : 'incident-reports';
-    }
+    case 'incident':
+      return 'incident-reports';
     case 'medical_drive':
       return 'health';
     case 'drive_registration':
       return 'health-applicants';
-    case 'waste_zone':
-    case 'waste_schedule':
-      return 'waste-management';
     case 'emergency_information':
       return 'hub';
     case 'evacuation_center':
@@ -176,6 +147,8 @@ export function entityTypeToModule(row: Pick<AdminAuditLogRow, 'entity_type' | '
       return 'about-us';
     case 'settings':
       return 'settings';
+    case 'waste_zone':
+    case 'waste_schedule':
     case 'system':
       return 'system';
     default: {
@@ -186,7 +159,7 @@ export function entityTypeToModule(row: Pick<AdminAuditLogRow, 'entity_type' | '
 }
 
 // ---------------------------------------------------------------------------
-// Category labels (the coarse 9-bucket Settings on/off toggle) — consolidated
+// Category labels (the Settings on/off toggle) — consolidated
 // here so the audit preferences form and any notification UI share one list
 // instead of two independently hand-maintained copies.
 // ---------------------------------------------------------------------------
@@ -196,7 +169,6 @@ export const CATEGORY_ORDER: (keyof AdminAuditLogCategory)[] = [
   'announcements',
   'incidents',
   'residents',
-  'waste_management',
   'health',
   'evacuation_centers',
   'staff',
@@ -208,7 +180,6 @@ export const CATEGORY_LABELS: Record<keyof AdminAuditLogCategory, string> = {
   announcements: 'Announcements',
   incidents: 'Incident Reports',
   residents: 'Residents',
-  waste_management: 'Waste Management',
   health: 'Health Drives',
   evacuation_centers: 'Evacuation Centers',
   staff: 'Staff',

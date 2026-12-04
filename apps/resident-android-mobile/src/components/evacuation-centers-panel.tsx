@@ -1,39 +1,49 @@
-import { Ionicons } from '@expo/vector-icons';
+import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Animated as NativeAnimated, AppState, Easing, Keyboard, Modal, Platform, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { ActivityIndicator, Animated as NativeAnimated, AppState, Easing, Keyboard, Platform, Pressable, ScrollView, StyleSheet, TextInput, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import { useFocusEffect, useIsFocused } from 'expo-router';
 import { getMobileFontFamily } from '@/constants/fonts';
 import { useFontPreference } from '@/hooks/use-font-preference';
 import { useFloatingTabInset } from '@/hooks/use-floating-tab-inset';
+import { MAP_ATTRIBUTION_CLEARANCE } from '@/lib/map-presentation';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFloatingTabLayout } from '@/hooks/use-floating-tab-layout';
 import { useResidentReducedMotion } from '@/hooks/use-resident-reduced-motion';
-import { MapSelectionOverlay, type MapPlace } from '@/components/maps/map-selection-overlay';
-import Animated, { useAnimatedStyle } from 'react-native-reanimated';
 
 import { ThemedText } from '@/components/themed-text';
 import { useTheme } from '@/hooks/use-theme';
 import { useEvacuationCenters } from '@/hooks/use-evacuation-centers';
 import { useAmpid1Boundary } from '@/hooks/use-ampid1-boundary';
 import { EvacuationCenterCard } from '@/components/evacuation-center-card';
+import { FloatingTabHighlight } from '@/components/floating-tab-highlight';
 import { CenterDetailCard } from '@/components/center-detail-card';
 import { LocationStatusCard } from '@/components/location-status-card';
 import { MapView, AMPID_I_SAN_MATEO_CENTER, type MapUserLocation, type MapViewHandle } from '@/components/map-view';
 import { useDeviceLocation } from '@/hooks/use-device-location';
 import { SegmentedControl } from '@/components/segmented-control';
 import { OfflineRouteCard } from '@/components/offline-route-card';
-import { RoadMarkCard } from '@/components/road-mark-card';
 import { useResidentRoute } from '@/hooks/use-resident-route';
+import { RainfallAdvisory } from '@/components/drrm/rainfall-advisory';
 import { useOfflineRouting } from '@/hooks/use-offline-routing';
 import { useAppForeground } from '@/hooks/use-app-foreground';
-import { nearestEdge } from '@/lib/offline-routing';
-import type { LatLng, LocationAction, MapLngLat, MapMarker } from '@barangayan/shared';
-import type { AttachmentCandidate, RoutingEdge } from '@barangayan/shared/src/lib/evacuation-routing';
+import { modePilotDigest, walkingPilot } from '@/lib/walking-pilot';
+import type { LatLng, LocationAction, MapLngLat, MapMarker, MapRouteSet } from '@barangayan/shared';
+import { haversineDistanceMeters } from '@barangayan/shared/src/lib/haversine';
+import type { AttachmentCandidate, PilotTravelMode } from '@barangayan/shared/src/lib/evacuation-routing';
 import { useNetInfo } from '@react-native-community/netinfo';
 import { useEmergencyMapHeader } from '@/hooks/use-emergency-map-header';
 import { useSearchInactivity } from '@/hooks/use-search-inactivity';
-import { PrimaryButton } from '@/components/primary-button';
 import { Spacing } from '@/constants/theme';
+
+const TRAVEL_MODES = {
+  walking: { label: 'Walking', icon: 'walk' },
+  motorcycle_tricycle: { label: 'Motorcycle/Tricycle', icon: 'motorbike' },
+  car: { label: 'Car', icon: 'car-outline' },
+} satisfies Record<PilotTravelMode, { label: string; icon: keyof typeof MaterialCommunityIcons.glyphMap }>;
+const TRAVEL_MODE_ORDER: readonly PilotTravelMode[] = ['walking', 'motorcycle_tricycle', 'car'];
+const ROUTE_COLOR = '#0F6E5B';
+const ALTERNATE_ROUTE_COLORS = ['#2459C4', '#8A3F8F'] as const;
+const ROUTE_COLORS = [ROUTE_COLOR, ...ALTERNATE_ROUTE_COLORS];
 
 export function CentersContent({
   theme,
@@ -47,7 +57,7 @@ export function CentersContent({
   onNearestToggle,
   userPosition,
   location,
-  onFitAll,
+  residentIdentity,
   resident = false,
 }: {
   theme: ReturnType<typeof useTheme>;
@@ -61,19 +71,19 @@ export function CentersContent({
   onNearestToggle: (v: boolean) => void;
   userPosition: LatLng | null;
   location: ReturnType<typeof useDeviceLocation>;
-  onFitAll?: () => void;
+  residentIdentity?: { initial: string; photoUrl?: string | null };
   resident?: boolean;
 }) {
   const boundary = useAmpid1Boundary();
   const [searchQuery, setSearchQuery] = useState('');
   const [searchExpanded, setSearchExpanded] = useState(false);
+  const [locationCardVisible, setLocationCardVisible] = useState(false);
   const searchInput = useRef<TextInput>(null);
   const collapseSearch = () => { searchInput.current?.blur(); setSearchExpanded(false); };
   const reducedMotion = useResidentReducedMotion(true);
   const { fontId } = useFontPreference();
   const isFocused = useIsFocused();
   const { setSearchAvoidance, setActive: setMapHeaderActive } = useEmergencyMapHeader();
-  const [compactSearch, setCompactSearch] = useState(false);
   const [searchReveal, setSearchReveal] = useState(0);
   const revealSearch = useRef<() => void>(() => {});
   const revealRevision = useRef(0);
@@ -93,26 +103,28 @@ export function CentersContent({
         searchInput.current?.measureInWindow((_x, y, _width, height) => {
           if (revision !== revealRevision.current || height <= 0) return;
           const bottom = y + height + searchReveal;
-          if (!compactSearch && bottom > keyboard.screenY) {
-            setCompactSearch(true);
-            if (resident) { requestedHeaderRoom.current = true; setSearchAvoidance(true); }
-          } else if (compactSearch) {
-            const next = Math.max(0, Math.ceil(bottom + Spacing.two - keyboard.screenY));
-            setSearchReveal(current => current === next ? current : next);
+          const obstructed = bottom > keyboard.screenY;
+          if (obstructed && resident && !requestedHeaderRoom.current) {
+            requestedHeaderRoom.current = true;
+            setSearchAvoidance(true);
           }
+          const next = obstructed || requestedHeaderRoom.current
+            ? Math.max(0, Math.ceil(bottom + Spacing.two - keyboard.screenY))
+            : 0;
+          setSearchReveal(current => current === next ? current : next);
         });
       });
     };
     revealSearch.current = reveal;
     reveal();
     return () => { invalidate(); if (frame !== null) cancelAnimationFrame(frame); };
-  }, [avoidingSearch, compactSearch, resident, searchReveal, setSearchAvoidance]);
+  }, [avoidingSearch, resident, searchReveal, setSearchAvoidance]);
   useEffect(() => {
-    if (!avoidingSearch) { setCompactSearch(false); setSearchReveal(0); return; }
+    if (!avoidingSearch) { setSearchReveal(0); return; }
     const invalidate = () => { ++revealRevision.current; };
     const restore = () => {
       invalidate();
-      setCompactSearch(false); setSearchReveal(0);
+      setSearchReveal(0);
       if (requestedHeaderRoom.current) { requestedHeaderRoom.current = false; setSearchAvoidance(false); }
     };
     const show = Keyboard.addListener('keyboardDidShow', () => revealSearch.current());
@@ -167,15 +179,11 @@ export function CentersContent({
   }, [resident, view, setMapHeaderActive]));
   const fullTabInset = useFloatingTabInset(true);
   const { bottom: systemBottomInset } = useSafeAreaInsets();
-  const { mapNavHidden, setMapNavHidden, mapNavProgress } = useFloatingTabLayout();
-  // Reserve a separate row for the 44dp chevron above Android system navigation.
-  const revealHiddenBottom = systemBottomInset + 12;
-  const revealVisibleBottom = Math.max(revealHiddenBottom, fullTabInset - 4);
-  const navVisibleBottom = resident ? revealVisibleBottom + 44 + 16 : 12;
-  const navHiddenBottom = resident ? revealHiddenBottom + 44 + 16 : 12;
-  const navBottom = resident && !mapNavHidden ? navVisibleBottom : navHiddenBottom;
-  const overlayMotion = useAnimatedStyle(() => ({ bottom: resident ? navVisibleBottom + (navHiddenBottom - navVisibleBottom) * (mapNavProgress?.value ?? 0) : 12 }));
-  const revealMotion = useAnimatedStyle(() => ({ bottom: revealVisibleBottom + (revealHiddenBottom - revealVisibleBottom) * (mapNavProgress?.value ?? 0) }));
+  const { mapNavHidden, setMapNavHidden } = useFloatingTabLayout();
+  const attributionBottom = systemBottomInset + MAP_ATTRIBUTION_CLEARANCE;
+  const controlsBottom = !resident || mapNavHidden ? attributionBottom : Math.max(attributionBottom, fullTabInset + MAP_ATTRIBUTION_CLEARANCE - 4);
+  const [controlsHeight, setControlsHeight] = useState(52);
+  const navBottom = controlsBottom + controlsHeight + Spacing.one;
   useFocusEffect(useCallback(() => {
     if (!resident || view !== 'map') return;
     setMapNavHidden(true);
@@ -183,13 +191,23 @@ export function CentersContent({
     return () => { subscription.remove(); setMapNavHidden(false); };
   }, [resident, view, setMapNavHidden]));
   const locating = location.state.activeRequestId !== null;
-  const origin = location.state.origin;
+  const origin = walkingPilot && location.state.status !== 'ready' ? null : location.state.origin;
   const originRevision = origin?.revision;
-  const pendingFix = location.state.pending?.fix ?? null;
+  const candidateFix = location.state.pending?.fix;
+  const pendingFix = candidateFix?.source === 'current' ? candidateFix : null;
   const [focusCenter, setFocusCenter] = useState<LatLng | null>(null);
   const [selectedCenterId, setSelectedCenterId] = useState<string | null>(null);
-  const [selectedControlsExpanded, setSelectedControlsExpanded] = useState(false);
-  useEffect(() => setSelectedControlsExpanded(false), [selectedCenterId]);
+  const centerPager = useRef<ScrollView>(null);
+  const pagerOffset = useRef(0);
+  const previousPage = useRef<{ id: string; width: number } | null>(null);
+  const userPaging = useRef(false);
+  const pageSettleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const waitingForNearest = useRef(false);
+  const [centerPageWidth, setCenterPageWidth] = useState(0);
+  const [travelMode, setTravelMode] = useState<PilotTravelMode>('walking');
+  const travelModeLabel = TRAVEL_MODES[travelMode].label;
+  const vehicleUnavailable = modePilotDigest === null && travelMode !== 'walking';
+  const selectedCenterListed = selectedCenterId !== null && fetchedCenters.some(center => center.id === selectedCenterId);
 
   const mapRef = useRef<MapViewHandle>(null);
   useEffect(() => {
@@ -197,13 +215,9 @@ export function CentersContent({
   }, [focusCenter]);
 
 
-  // Walking routes are computed on this phone from the installed routing pack, verified
-  // closures and the resident's own blocked roads (DRRM routing plan R6), so they work
-  // offline. A route that cannot be computed is explained in words and never drawn as a
-  // straight line (invariant 7).
+  // The installed routing pack and verified closures support routing offline.
   const routing = useOfflineRouting(routeActive);
-  const { pack, conditions, avoidance, unresolvedAvoidanceIds } = routing.state;
-  const conditionsSnapshot = conditions?.snapshot ?? null;
+  const { pack, conditions } = routing.state;
   const netInfo = useNetInfo();
   // Online tiles only when the internet is known to be reachable; offline, the pack's vector
   // roads are the basemap and no tile requests are made.
@@ -215,22 +229,22 @@ export function CentersContent({
     segmentChoice !== null && segmentChoice.revision === originRevision && segmentChoice.graphVersion === pack?.graph.version
       ? segmentChoice.edgeId
       : null;
-  const { route, mode, connectedFailure, connectedPending, ranking } = useResidentRoute({
-    active: routeActive,
+  const { route, mode: routeSource, connectedFailure, connectedPending, ranking } = useResidentRoute({
+    active: routeActive && (!walkingPilot || selectedCenterId === null || selectedCenterListed),
     pack,
     conditions,
-    avoidance,
     origin,
     centerId: selectedCenterId,
     originEdgeId,
+    travelMode,
     internetUnreachable: netInfo.isInternetReachable === false,
   });
-  // Only the route to the selected center is drawn; the automatic run exists to rank the list, and
-  // a result still on screen for a previous selection is never shown for the new one.
-  const bestRoute =
-    selectedCenterId !== null && route.status === 'done' && route.result.status === 'ok' && route.result.best.centerId === selectedCenterId
-      ? route.result.best
-      : null;
+  const ranked = selectedCenterListed && route.status === 'done' && 'paths' in route.result &&
+    route.result.destination === selectedCenterId && route.result.mode === travelMode ? route.result : null;
+  const bestRoute = !vehicleUnavailable && selectedCenterListed && route.status === 'done' && route.result.status === 'ok'
+    && route.result.best.centerId === selectedCenterId && ('paths' in route.result ? ranked !== null : travelMode === 'walking')
+    ? route.result.best
+    : null;
   const routePoints = useMemo<LatLng[] | null>(
     () => (bestRoute ? bestRoute.geometry.map(([lng, lat]) => ({ lat, lng })) : null),
     [bestRoute],
@@ -248,13 +262,10 @@ export function CentersContent({
     return fetchedCenters.map((center) => {
       const summary = byId.get(center.id);
       if (summary === undefined) return center;
-      if (summary.distanceMeters === null || summary.durationSeconds === null) {
-        return { ...center, distanceMeters: undefined, estimatedMinutes: undefined };
-      }
       return {
         ...center,
-        distanceMeters: summary.distanceMeters,
-        estimatedMinutes: Math.max(1, Math.round(summary.durationSeconds / 60)),
+        distanceMeters: summary.distanceMeters ?? undefined,
+        estimatedMinutes: summary.durationSeconds === null ? undefined : Math.max(1, Math.round(summary.durationSeconds / 60)),
       };
     });
   }, [fetchedCenters, ranking]);
@@ -266,36 +277,75 @@ export function CentersContent({
   const filteredCenters = searchQuery.trim().length > 0
     ? displayCenters.filter((c) => c.name.toLowerCase().includes(searchQuery.trim().toLowerCase()))
     : displayCenters;
-  const evacuationMarkers: MapMarker[] = filteredCenters.map((center) => ({
+  const selectedCenter = selectedCenterId ? centers.find(c => c.id === selectedCenterId) ?? null : null;
+  const centerPages = useMemo(() => userPosition
+    ? [...centers].sort((a, b) => haversineDistanceMeters(userPosition, a.position) - haversineDistanceMeters(userPosition, b.position))
+    : centers, [centers, userPosition]);
+  const selectedPage = centerPages.findIndex(center => center.id === selectedCenterId);
+  const nearestCenterId = centerPages[0]?.id;
+  useEffect(() => {
+    if (!waitingForNearest.current || !userPosition || !nearestCenterId) return;
+    waitingForNearest.current = false;
+    setSelectedCenterId(nearestCenterId);
+  }, [nearestCenterId, userPosition]);
+  useLayoutEffect(() => {
+    if (selectedPage < 0 || !centerPageWidth || !selectedCenterId) {
+      previousPage.current = null;
+      pagerOffset.current = 0;
+      return;
+    }
+    const previous = previousPage.current;
+    previousPage.current = { id: selectedCenterId, width: centerPageWidth };
+    userPaging.current = false;
+    const target = selectedPage * centerPageWidth;
+    const animated = !reducedMotion && previous?.width === centerPageWidth &&
+      previous.id !== selectedCenterId && Math.abs(pagerOffset.current - target) > 2;
+    if (!animated) pagerOffset.current = target;
+    centerPager.current?.scrollTo({ x: target, animated });
+  }, [selectedPage, selectedCenterId, centerPageWidth, reducedMotion]);
+  useEffect(() => () => {
+    if (pageSettleTimer.current !== null) clearTimeout(pageSettleTimer.current);
+  }, []);
+  const markerCenters = selectedCenter && !filteredCenters.some(center => center.id === selectedCenter.id)
+    ? [...filteredCenters, selectedCenter] : filteredCenters;
+  const evacuationMarkers: MapMarker[] = markerCenters.map((center) => ({
     id: center.id,
     position: center.position,
     kind: 'evacuation',
     label: center.name,
+    color: center.pin_color,
   }));
 
-  const selectedCenter = selectedCenterId ? filteredCenters.find(c => c.id === selectedCenterId) ?? null : null;
-  useEffect(() => {
-    if (selectedCenterId !== null && selectedCenter === null) setSelectedCenterId(null);
-  }, [selectedCenterId, selectedCenter]);
   const [overlayHeight, setOverlayHeight] = useState(0);
-  const [selectedActionsHeight, setSelectedActionsHeight] = useState(0);
   const [mapHeight, setMapHeight] = useState(400);
   const [topControlsHeight, setTopControlsHeight] = useState(44);
-  const coveredTop = 12 + topControlsHeight + 12;
+  const toolbarClearance = 12 + topControlsHeight + 12;
+  const coveredTop = toolbarClearance + Spacing.two + 46;
   const coveredBottom = navBottom + overlayHeight + 20;
   const routePadding = useMemo(() => ({ top: coveredTop, bottom: coveredBottom }), [coveredTop, coveredBottom]);
   const selectedLat = selectedCenter?.position.lat;
   const selectedLng = selectedCenter?.position.lng;
-  const hasRoute = routePoints !== null;
+  const deviceFix = pendingFix ?? location.state.origin;
+  const deviceLat = deviceFix?.lat;
+  const deviceLng = deviceFix?.lng;
+  const focusPoints = useMemo<LatLng[]>(() => selectedLat === undefined || selectedLng === undefined ? [] : [
+    { lat: selectedLat, lng: selectedLng },
+    ...(deviceLat === undefined || deviceLng === undefined ? [] : [{ lat: deviceLat, lng: deviceLng }]),
+  ], [selectedLat, selectedLng, deviceLat, deviceLng]);
+  const routeSet = useMemo<MapRouteSet | null>(() => ranked?.status === 'ok' ? {
+    routes: ranked.paths.map(path => path.geometry.map(([lng, lat]) => ({ lat, lng }))),
+    color: ROUTE_COLOR,
+    alternateColors: ALTERNATE_ROUTE_COLORS,
+    focus: focusPoints,
+  } : routePoints && focusPoints.length ? { routes: [routePoints], color: ROUTE_COLOR, focus: focusPoints } : null,
+  [ranked, routePoints, focusPoints]);
+  const hasRoute = routeSet !== null || routePoints !== null;
   const cameraPadding = useRef(routePadding);
   cameraPadding.current = routePadding;
   const focusSelected = useCallback(() => {
-    if (selectedLat === undefined || selectedLng === undefined || hasRoute) return;
-    const zoom = 17;
-    const offsetPx = Math.max(0, (cameraPadding.current.bottom - cameraPadding.current.top) / 2);
-    const metersPerPx = (156543.03 * Math.cos(selectedLat * Math.PI / 180)) / 2 ** zoom;
-    mapRef.current?.flyTo({ lat: selectedLat - offsetPx * metersPerPx / 111320, lng: selectedLng, zoom });
-  }, [selectedLat, selectedLng, hasRoute]);
+    if (!focusPoints.length || hasRoute) return;
+    mapRef.current?.fitLocations(focusPoints, cameraPadding.current);
+  }, [focusPoints, hasRoute]);
   // Layout/theme changes update clearance without replaying camera movement.
   useEffect(() => { if (view === 'map') focusSelected(); }, [view, focusSelected]);
   // Ages shown in the status card are refreshed once a minute.
@@ -307,90 +357,74 @@ export function CentersContent({
     return () => clearInterval(timer);
   }, [routeActive]);
 
-  // Marking a road as blocked on this phone (local avoidance).
-  const [marking, setMarking] = useState(false);
-  const [confirmBlocking, setConfirmBlocking] = useState(false);
   useEffect(() => {
-    if (!isFocused || view !== 'map') {
-      setConfirmBlocking(false);
-      setSearchExpanded(false);
-    }
+    if (!isFocused || view !== 'map') setSearchExpanded(false);
   }, [isFocused, view]);
-  const [markCandidate, setMarkCandidate] = useState<RoutingEdge | null>(null);
-  const [noRoadAtTap, setNoRoadAtTap] = useState(false);
-  const [markBusy, setMarkBusy] = useState(false);
-  const [markError, setMarkError] = useState<string | null>(null);
-  const closeMarking = () => {
-    setMarking(false);
-    setMarkCandidate(null);
-    setNoRoadAtTap(false);
-    setMarkError(null);
-  };
-  const handleMapTap = (position: LatLng) => {
-    if (resident) setMapNavHidden(true);
-    if (!pack) return;
-    const edge = nearestEdge(pack.graph, position);
-    setMarkCandidate(edge);
-    setNoRoadAtTap(edge === null);
-    setMarkError(null);
-  };
-  const handleConfirmMark = () => {
-    if (!markCandidate || markBusy) return;
-    setMarkBusy(true);
-    routing
-      .markSegment(markCandidate.id)
-      .then((result) => {
-        if (result.ok) {
-          setMarkCandidate(null);
-          setMarkError(null);
-        } else {
-          setMarkError(
-            result.reason === 'already_marked'
-              ? 'This road is already blocked on this phone.'
-              : result.reason === 'limit_reached'
-                ? 'You have blocked the most roads allowed. Remove one first.'
-                : 'This road is not on the installed map.',
-          );
-        }
-      })
-      .catch(() => setMarkError('The blocked road could not be saved on this phone. Try again.'))
-      .finally(() => setMarkBusy(false));
-  };
-  const handleRemoveMark = (recordId: string) => {
-    if (markBusy) return;
-    setMarkBusy(true);
-    routing
-      .unmarkSegment(recordId)
-      .then(() => setMarkError(null))
-      .catch(() => setMarkError('The blocked road could not be removed. Try again.'))
-      .finally(() => setMarkBusy(false));
-  };
 
-  const roadMarks = useMemo(() => {
-    const closureLines: (readonly MapLngLat[])[] = (conditionsSnapshot?.closures ?? []).flatMap((closure) => closure.geometry.coordinates);
-    const avoidedLines: (readonly MapLngLat[])[] = avoidance.flatMap((record) => record.edges.map((edge) => edge.geometry));
-    return { closures: closureLines, avoided: avoidedLines, selected: markCandidate ? markCandidate.geometry : null };
-  }, [conditionsSnapshot, avoidance, markCandidate]);
+  const roadClosures = useMemo<readonly (readonly MapLngLat[])[]>(
+    () => (conditions?.snapshot.closures ?? []).flatMap(closure => closure.geometry.coordinates),
+    [conditions?.snapshot.closures],
+  );
 
   const selectCenter = (center: ReturnType<typeof useEvacuationCenters>['centers'][number]) => {
+    waitingForNearest.current = false;
+    if (center.id === selectedCenterId && view === 'map') {
+      mapRef.current?.fitLocations([...focusPoints, ...(routeSet?.routes.flat() ?? [])], cameraPadding.current);
+    }
     setSelectedCenterId(center.id);
     if (resident) setMapNavHidden(true);
     if (view !== 'map') onViewChange('map');
   };
   const handleMarkerTap = (id: string) => {
-    const center = filteredCenters.find(c => c.id === id);
+    const center = markerCenters.find(c => c.id === id);
     if (center) selectCenter(center);
   };
-  const dismissCenter = () => setSelectedCenterId(null);
-  const handleShowAll = () => {
-    dismissCenter();
-    setSearchQuery('');
-    mapRef.current?.fitAll();
-    onFitAll?.();
+  const dismissCenter = () => {
+    waitingForNearest.current = false;
+    userPaging.current = false;
+    setSelectedCenterId(null);
   };
   const handleResetMap = () => {
     dismissCenter();
-    mapRef.current?.fitBoundary();
+    const clearance = Math.max(coveredTop, navBottom);
+    mapRef.current?.fitBoundary({ top: clearance, bottom: clearance });
+  };
+  const handleShowAll = () => {
+    collapseSearch();
+    setSearchQuery('');
+    if (selectedCenter) {
+      handleResetMap();
+      return;
+    }
+    if (centerPages[0]) {
+      userPaging.current = false;
+      if (selectedPage === 0) centerPager.current?.scrollTo({ x: 0, animated: !reducedMotion });
+      selectCenter(centerPages[0]);
+      waitingForNearest.current = !userPosition;
+    }
+  };
+  const selectPage = (index: number) => {
+    const center = centerPages[index];
+    if (center && center.id !== selectedCenterId) selectCenter(center);
+  };
+  const settlePage = (offset: number, momentumEnded: boolean) => {
+    if (!userPaging.current || !centerPageWidth) return;
+    const index = offset / centerPageWidth;
+    if (!momentumEnded && Math.abs(index - Math.round(index)) > 0.01) return;
+    pagerOffset.current = offset;
+    userPaging.current = false;
+    selectPage(Math.round(index));
+  };
+  const handlePageScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const offset = event.nativeEvent.contentOffset.x;
+    pagerOffset.current = offset;
+    if (!userPaging.current) return;
+    if (pageSettleTimer.current !== null) clearTimeout(pageSettleTimer.current);
+    // A platform can snap without a momentum-end event.
+    pageSettleTimer.current = setTimeout(() => {
+      pageSettleTimer.current = null;
+      settlePage(offset, false);
+    }, 120);
   };
   // "Locate me" updates the shared controller (marker + routing origin), not just the
   // viewport. The map follows the result of an explicit request only.
@@ -404,13 +438,13 @@ export function CentersContent({
   useEffect(() => {
     if (!locateRequestedRef.current || !origin) return;
     locateRequestedRef.current = false;
-    setFocusCenter({ lat: origin.lat, lng: origin.lng });
-  }, [origin]);
+    if (selectedCenterId === null) setFocusCenter({ lat: origin.lat, lng: origin.lng });
+  }, [origin, selectedCenterId]);
 
   useEffect(() => {
-    if (!locateRequestedRef.current || !pendingFix) return;
+    if (!locateRequestedRef.current || !pendingFix || selectedCenterId !== null) return;
     setFocusCenter({ lat: pendingFix.lat, lng: pendingFix.lng });
-  }, [pendingFix]);
+  }, [pendingFix, selectedCenterId]);
 
   const handleLocationAction = (action: LocationAction) => {
     switch (action) {
@@ -419,6 +453,7 @@ export function CentersContent({
         handleLocateMe();
         break;
       case 'cancel':
+        locateRequestedRef.current = false;
         location.cancel();
         break;
       case 'confirm':
@@ -433,57 +468,99 @@ export function CentersContent({
     }
   };
 
-  // Show the fix awaiting confirmation if there is one, otherwise the accepted origin.
-  const mapUserLocation = useMemo<MapUserLocation | null>(() => {
-    if (pendingFix) {
-      return { position: { lat: pendingFix.lat, lng: pendingFix.lng }, accuracyMeters: pendingFix.accuracyMeters, pending: true };
-    }
-    if (origin) {
-      return { position: { lat: origin.lat, lng: origin.lng }, accuracyMeters: origin.accuracyMeters, pending: false };
-    }
-    return null;
-  }, [pendingFix, origin]);
+  const locationIsSet = location.state.origin !== null;
 
-  const place: MapPlace | null = selectedCenter ? {
-    id: selectedCenter.id, title: selectedCenter.name, label: 'Evacuation center', detail: selectedCenter.address,
-    color: theme.resident.warning, icon: 'home-outline',
-  } : null;
-  const diagnosticProps = { routing: routing.state, route, mode, connectedFailure, connectedPending, now, onChooseSegment: handleChooseSegment };
-  const controls = <View style={[styles.controlRow, { backgroundColor: theme.resident.card, borderColor: theme.resident.border }]}>
-      <Pressable accessibilityRole="button" accessibilityLabel="Reset map to Ampid I" onPress={handleResetMap} style={styles.controlButton}>
-        <Ionicons name="map-outline" size={18} color={theme.resident.accentText} /><ThemedText type="smallBold" style={[styles.controlLabel, { color: theme.resident.accentText }]}>Maps</ThemedText>
-      </Pressable>
-      <Pressable accessibilityRole="button" accessibilityLabel="Use my location" accessibilityState={{ disabled: locating, busy: locating }} disabled={locating} onPress={handleLocateMe} style={styles.controlButton}>
-        {locating ? <ActivityIndicator size="small" color={theme.resident.accentText} /> : <Ionicons name="navigate-outline" size={18} color={theme.resident.accentText} />}<ThemedText type="smallBold" style={[styles.controlLabel, { color: theme.resident.accentText }]}>You</ThemedText>
-      </Pressable>
-      {pack ? <Pressable accessibilityRole="button" accessibilityLabel={marking ? 'Finish road blocking' : 'Block a road you cannot pass'} accessibilityState={{ selected: marking }} onPress={() => {
-        if (marking) closeMarking();
-        else if (resident) { collapseSearch(); Keyboard.dismiss(); setConfirmBlocking(true); }
-        else setMarking(true);
-      }} style={styles.controlButton}>
-        <Ionicons name="remove-circle-outline" size={18} color={theme.resident.danger} /><ThemedText type="smallBold" style={[styles.controlLabel, { color: theme.resident.danger }]}>{marking ? 'Finish' : 'Block road'}</ThemedText>
+  // Show a current fix awaiting confirmation or the accepted origin.
+  const mapUserLocation = useMemo<MapUserLocation | null>(() => deviceFix ? {
+    position: { lat: deviceFix.lat, lng: deviceFix.lng },
+    accuracyMeters: deviceFix.accuracyMeters,
+    pending: pendingFix !== null,
+    identity: residentIdentity ? { ...residentIdentity, ringColor: theme.resident.accentText } : undefined,
+  } : null, [deviceFix, pendingFix, residentIdentity, theme.resident.accentText]);
+  const renderModeTabs = (active: boolean) => <View accessibilityRole="tablist" accessibilityLabel="Travel mode" style={styles.travelModes}>
+    {TRAVEL_MODE_ORDER.map(mode => {
+      const { label, icon } = TRAVEL_MODES[mode];
+      const selected = mode === travelMode;
+      return <Pressable key={mode} accessibilityRole="tab" accessibilityLabel={label}
+        accessibilityState={{ selected }} disabled={!active}
+        onPress={() => setTravelMode(mode)} style={({ pressed }) => [
+          styles.travelModeButton,
+          { backgroundColor: pressed ? theme.resident.pressed : selected ? theme.resident.accentSoft : theme.resident.card },
+        ]}>
+        <MaterialCommunityIcons name={icon} size={21} color={selected ? theme.resident.accentText : theme.resident.muted} accessible={false} />
+      </Pressable>;
+    })}
+  </View>;
+  const diagnosticProps = { routing: routing.state, route, routeSource, travelModeLabel: walkingPilot ? travelModeLabel : undefined,
+    unavailableMode: selectedCenter && vehicleUnavailable ? travelModeLabel : undefined,
+    connectedFailure, connectedPending, now, onChooseSegment: handleChooseSegment };
+  const controls = <View style={[styles.controlRow, { bottom: controlsBottom, backgroundColor: theme.resident.card, borderColor: theme.resident.border }]}
+    onLayout={event => { const height = Math.ceil(event.nativeEvent.layout.height); setControlsHeight(current => current === height ? current : height); }}>
+      {resident ? <Pressable accessibilityRole="button" accessibilityLabel={mapNavHidden ? 'Show bottom tabs' : 'Hide bottom tabs'} accessibilityState={{ expanded: !mapNavHidden }} onPress={() => { Keyboard.dismiss(); setMapNavHidden(!mapNavHidden); }} style={styles.controlButton}>
+        <Ionicons name={mapNavHidden ? 'chevron-up' : 'chevron-down'} size={20} color={theme.resident.text} accessible={false} />
       </Pressable> : null}
-      <Pressable accessibilityRole="button" accessibilityLabel="Zoom out" onPress={() => mapRef.current?.zoomOut()} style={styles.zoomButton}><Ionicons name="remove" size={20} color={theme.resident.text} /></Pressable>
-      <Pressable accessibilityRole="button" accessibilityLabel="Zoom in" onPress={() => mapRef.current?.zoomIn()} style={styles.zoomButton}><Ionicons name="add" size={20} color={theme.resident.text} /></Pressable>
+      <Pressable accessibilityRole="button" accessibilityLabel={locationIsSet ? 'Location set' : 'Location not set'}
+        accessibilityHint={locationCardVisible ? 'Hide location card' : 'Show location card'}
+        accessibilityState={{ expanded: locationCardVisible }}
+        onPress={() => setLocationCardVisible(visible => !visible)} style={styles.controlButton}>
+        {locationCardVisible ? <FloatingTabHighlight style={styles.controlHighlight} /> : null}
+        <View style={styles.locationIcon} accessible={false}>
+          <Ionicons name="location-outline" size={22} color={locationCardVisible ? theme.resident.accentText : theme.resident.muted} accessible={false} />
+          <View testID="location-status-dot" style={[styles.locationDot, {
+            backgroundColor: locationIsSet ? theme.resident.success : theme.resident.danger,
+            borderColor: locationCardVisible ? theme.resident.accentSoft : theme.resident.card,
+          }]} />
+        </View>
+      </Pressable>
+      <Pressable accessibilityRole="button" accessibilityLabel="Show all evacuation centers"
+        accessibilityState={{ selected: !!selectedCenter, disabled: !centerPages.length }}
+        disabled={!centerPages.length} onPress={handleShowAll} style={styles.controlButton}>
+        {selectedCenter ? <FloatingTabHighlight style={styles.controlHighlight} /> : null}
+        <Ionicons name="albums-outline" size={22} color={selectedCenter ? theme.resident.accentText : theme.resident.muted} accessible={false} />
+      </Pressable>
+      <MapActionButton label="Reset map to Ampid I" icon="map-outline" onPress={handleResetMap} reducedMotion={reducedMotion} />
+      <MapActionButton label="Use my location" icon="navigate-outline" onPress={handleLocateMe} reducedMotion={reducedMotion} busy={locating} />
+  </View>;
+  const zoomControls = <View style={[styles.zoomControls, { backgroundColor: theme.resident.card, borderColor: theme.resident.border }]}>
+    <Pressable accessibilityRole="button" accessibilityLabel="Zoom out" onPress={() => mapRef.current?.zoomOut()} style={styles.zoomButton}>
+      <Ionicons name="remove" size={20} color={theme.resident.text} accessible={false} />
+    </Pressable>
+    <View style={[styles.zoomDivider, { backgroundColor: theme.resident.border }]} />
+    <Pressable accessibilityRole="button" accessibilityLabel="Zoom in" onPress={() => mapRef.current?.zoomIn()} style={styles.zoomButton}>
+      <Ionicons name="add" size={20} color={theme.resident.text} accessible={false} />
+    </Pressable>
   </View>;
   const feedback = isLoading ? <View style={styles.feedback}><ActivityIndicator color={theme.resident.accentText} /><ThemedText type="small">Loading evacuation centers…</ThemedText></View>
     : error ? <View accessibilityLiveRegion="polite" style={[styles.feedback, { backgroundColor: theme.resident.dangerSoft }]}><ThemedText type="small" style={{ color: theme.resident.danger, flex: 1 }}>{error}</ThemedText><Pressable accessibilityRole="button" onPress={refetch} style={styles.action}><ThemedText type="smallBold" style={{ color: theme.resident.danger }}>Retry</ThemedText></Pressable></View>
     : filteredCenters.length === 0 ? <ThemedText style={styles.empty}>{searchQuery.trim() ? 'No matching centers found.' : 'No evacuation centers configured.'}</ThemedText> : null;
-  const centerSearch = <View onTouchStart={resetSearchIdle} style={[styles.search, searchExpanded && styles.searchExpanded, { backgroundColor: theme.resident.card, borderColor: theme.resident.border }]}>
-    <Pressable accessibilityRole="button" accessibilityLabel={searchExpanded ? 'Collapse center search' : searchQuery ? 'Expand center search, filter active' : 'Expand center search'} accessibilityState={{ expanded: searchExpanded }} onPress={() => searchExpanded ? collapseSearch() : setSearchExpanded(true)} style={styles.searchButton}>
-      <Ionicons name="search-outline" size={20} color={searchQuery ? theme.resident.accentText : theme.resident.text} />
+  const searchSurface = { backgroundColor: theme.resident.card, borderColor: theme.resident.border };
+  const mapSearchOpen = view === 'map' && searchExpanded;
+  const searchOffset = avoidingSearch ? searchReveal : 0;
+  const expandedSearch = <View onTouchStart={resetSearchIdle}
+    style={[StyleSheet.absoluteFill, styles.expandedSearchRow]}>
+    <Pressable accessibilityRole="button" accessibilityLabel="Collapse center search" accessibilityState={{ expanded: true }}
+      onPress={collapseSearch} style={[styles.search, styles.searchButton, styles.collapseSearchButton, searchSurface]}>
+      <Ionicons name="chevron-forward" size={22} color={theme.resident.text} accessible={false} />
     </Pressable>
-    {searchExpanded ? <>
+    <View style={[styles.search, styles.expandedSearchField, searchSurface]}>
+      <View pointerEvents="none" style={[styles.searchButton, styles.searchGlyph]}>
+        <Ionicons name="search-outline" size={20} color={searchQuery ? theme.resident.accentText : theme.resident.text} accessible={false} />
+      </View>
       <TextInput ref={searchInput} autoFocus accessibilityLabel="Search evacuation centers" value={searchQuery} onChangeText={value => { setSearchQuery(value); resetSearchIdle(); }} onFocus={() => { resetSearchIdle(); revealSearch.current(); }} onSelectionChange={resetSearchIdle} onKeyPress={resetSearchIdle} placeholder={`Search ${centers.length} evacuation centers...`} placeholderTextColor={theme.resident.muted} style={[styles.input, { color: theme.resident.text, fontFamily: getMobileFontFamily(fontId) }]} />
       {searchQuery ? <Pressable accessibilityRole="button" accessibilityLabel="Clear center search" onPress={() => { setSearchQuery(''); resetSearchIdle(); }} style={styles.action}><Ionicons name="close" size={18} color={theme.resident.text} /></Pressable> : null}
-    </> : null}
+    </View>
   </View>;
   const toolbar = <View pointerEvents="box-none" style={[styles.toolbar, styles.mapToolbar]}>
       <View style={styles.viewToggle}><SegmentedControl segments={[{ key: 'list', label: 'List' }, { key: 'map', label: 'Map' }]} activeKey={view} onChange={onViewChange} presentation="resident" compact /></View>
       <Pressable accessibilityRole="button" accessibilityLabel={nearestFirst ? 'Sorted by nearest. Change sort' : 'Default order. Change sort'} accessibilityState={{ selected: nearestFirst }} onPress={() => onNearestToggle(!nearestFirst)} style={[styles.sort, { backgroundColor: theme.resident.card, borderColor: theme.resident.border }]}>
         <Ionicons name="swap-vertical" size={14} color={theme.resident.accentText} /><ThemedText type="smallBold" style={styles.sortLabel}>{nearestFirst ? 'Nearest' : 'Default order'}</ThemedText>
       </Pressable>
-      {!searchExpanded ? <View pointerEvents={view === 'map' ? 'auto' : 'none'} accessibilityElementsHidden={view !== 'map'} importantForAccessibility={view === 'map' ? 'auto' : 'no-hide-descendants'} style={{ opacity: view === 'map' ? 1 : 0 }}>{centerSearch}</View> : null}
+      <View pointerEvents={view === 'map' ? 'auto' : 'none'} accessibilityElementsHidden={view !== 'map'} importantForAccessibility={view === 'map' ? 'auto' : 'no-hide-descendants'} style={{ opacity: view === 'map' ? 1 : 0 }}>
+        <Pressable accessibilityRole="button" accessibilityLabel={searchQuery ? 'Expand center search, filter active' : 'Expand center search'} accessibilityState={{ expanded: false }}
+          onPress={() => setSearchExpanded(true)} style={[styles.search, styles.searchButton, searchSurface]}>
+          <Ionicons name="search-outline" size={20} color={searchQuery ? theme.resident.accentText : theme.resident.text} accessible={false} />
+        </Pressable>
+      </View>
     </View>;
   return <View style={[styles.root, styles.mapRoot]}>
     {mapMounted ? <NativeAnimated.View pointerEvents={view === 'map' ? 'auto' : 'none'} accessibilityElementsHidden={view !== 'map'} importantForAccessibility={view === 'map' ? 'auto' : 'no-hide-descendants'} style={[StyleSheet.absoluteFill, styles.map, { opacity: viewProgress }]} onLayout={e => { const height = Math.round(e.nativeEvent.layout.height); setMapHeight(current => current === height ? current : height); }}>
@@ -493,39 +570,78 @@ export function CentersContent({
         if (requestedView.current === 'map') { transitionTo('map'); focusSelected(); }
       }} onMapError={() => { mapReady.current = true; transitionTo(requestedView.current); }} boundary={boundary}
         userLocation={mapUserLocation} kindColors={{ evacuation: theme.resident.warning }} style={{ flex: 1 }} onMarkerTap={handleMarkerTap}
-        showTiles={showTiles} packMap={pack?.map ?? null} roadMarks={roadMarks} route={routePoints} routePadding={routePadding}
-        presentation={{ selectedMarkerId: selectedCenter?.id ?? null, padding: routePadding, attributionBottom: navBottom + overlayHeight + 4,
+        showTiles={showTiles} packMap={pack?.map ?? null} roadClosures={roadClosures} routeSet={routeSet} routePadding={routePadding}
+        presentation={{ selectedMarkerId: selectedCenter?.id ?? null, padding: routePadding, attributionBottom: resident ? systemBottomInset : 0,
           reducedMotion, surface: theme.resident.card, text: theme.resident.text, border: theme.resident.border, fontFamily: getMobileFontFamily(fontId) ?? 'sans-serif' }}
-        onBackgroundTap={() => { if (resident) setMapNavHidden(true); dismissCenter(); }} onMapTap={marking ? handleMapTap : null} />
+        onBackgroundTap={() => { if (resident) setMapNavHidden(true); if (!walkingPilot) dismissCenter(); }} />
       </View>
-      <Animated.View style={[styles.overlay, overlayMotion]} onLayout={event => { const height = Math.ceil(event.nativeEvent.layout.height); setOverlayHeight(current => current === height ? current : height); }}>
-        <ScrollView nestedScrollEnabled keyboardShouldPersistTaps="handled" style={{ maxHeight: Math.max(44, mapHeight - coveredTop - navBottom - 24 - (selectedCenter ? selectedActionsHeight + Spacing.one : 0)) }} contentContainerStyle={styles.overlayContent}>
+      <View style={[styles.overlay, { bottom: navBottom }]} onLayout={event => { const height = Math.ceil(event.nativeEvent.layout.height); setOverlayHeight(current => current === height ? current : height); }}>
+        <ScrollView nestedScrollEnabled keyboardShouldPersistTaps="handled" style={{ maxHeight: Math.max(44, mapHeight - coveredTop - navBottom - (routeSet ? 120 : 24)) }} contentContainerStyle={styles.overlayContent}>
           {feedback}
-          <OfflineRouteCard {...diagnosticProps} compact />
-          <LocationStatusCard state={location.state} onAction={handleLocationAction} />
-          {marking ? <RoadMarkCard selected={markCandidate} noRoadAtTap={noRoadAtTap} records={avoidance} unresolvedIds={unresolvedAvoidanceIds} busy={markBusy} error={markError} onConfirm={handleConfirmMark} onRemove={handleRemoveMark} onClose={closeMarking} /> : null}
-          <MapSelectionOverlay place={place} controls={controls} onClose={dismissCenter} reducedMotion={reducedMotion} maxHeight={mapHeight}
-            renderPlace={shown => {
-              const center = centers.find(item => item.id === shown.id);
-              return center ? <View style={styles.overlayContent}>
-                <CenterDetailCard key={center.id} compact name={center.name} address={center.address ?? 'No address'} distanceKm={center.distanceMeters === undefined ? undefined : center.distanceMeters / 1000} walkingTimeMins={center.estimatedMinutes} isRoadRoute={!!bestRoute && bestRoute.centerId === center.id} currentOccupancy={center.current_occupancy} capacity={center.capacity} onClose={dismissCenter} />
-                {selectedControlsExpanded || marking ? controls : null}
-              </View> : null;
-            }} />
+          {selectedCenterId && !selectedCenter ? <View style={[styles.rankedCard, { backgroundColor: theme.resident.card, borderColor: theme.resident.border }]}>
+            <ThemedText type="small" accessibilityLiveRegion="polite">{isLoading ? 'Checking selected center…' : 'The selected center is unavailable.'}</ThemedText>
+            <Pressable accessibilityRole="button" onPress={dismissCenter} style={styles.controlButton}>
+              <ThemedText type="smallBold">Clear selection</ThemedText>
+            </Pressable>
+          </View> : null}
+          {locationCardVisible ? <LocationStatusCard state={location.state} onAction={handleLocationAction} reducedMotion={reducedMotion} showReady /> : null}
+          {selectedCenter ? (
+            <View onLayout={event => setCenterPageWidth(event.nativeEvent.layout.width)}>
+              {centerPageWidth > 0 ? <ScrollView ref={centerPager} horizontal pagingEnabled nestedScrollEnabled showsHorizontalScrollIndicator={false}
+                keyboardShouldPersistTaps="handled" onTouchStart={() => { userPaging.current = true; }}
+                onScrollBeginDrag={() => { userPaging.current = true; }} onScroll={handlePageScroll} scrollEventThrottle={16}
+                onScrollEndDrag={event => settlePage(event.nativeEvent.contentOffset.x, false)}
+                onMomentumScrollEnd={event => settlePage(event.nativeEvent.contentOffset.x, true)}
+                contentContainerStyle={styles.centerPages} testID="evacuation-center-cards">
+                {centerPages.map((center, index) => {
+                  const active = center.id === selectedCenterId;
+                  return <View key={center.id} style={{ width: centerPageWidth }} pointerEvents={active ? 'auto' : 'none'}
+                    accessibilityElementsHidden={!active} importantForAccessibility={active ? 'auto' : 'no-hide-descendants'}>
+                    <CenterDetailCard showWalkingSummary={travelMode === 'walking'}
+                      name={center.name} address={center.address ?? 'No address'} distanceKm={center.distanceMeters === undefined ? undefined : center.distanceMeters / 1000}
+                      walkingTimeMins={center.estimatedMinutes} isRoadRoute={bestRoute?.centerId === center.id}
+                      currentOccupancy={center.current_occupancy} capacity={center.capacity} modeControls={renderModeTabs(active)}
+                      navigation={centerPages.length > 1 ? <View style={styles.travelModes}>
+                        <Pressable accessibilityRole="button" accessibilityLabel="Previous evacuation center" disabled={!active || index === 0}
+                          onPress={() => selectPage(index - 1)} style={styles.travelModeButton}>
+                          <Ionicons name="arrow-back-outline" size={22} color={index === 0 ? theme.resident.muted : theme.resident.accentText} accessible={false} />
+                        </Pressable>
+                        <Pressable accessibilityRole="button" accessibilityLabel="Next evacuation center" disabled={!active || index === centerPages.length - 1}
+                          onPress={() => selectPage(index + 1)} style={styles.travelModeButton}>
+                          <Ionicons name="arrow-forward-outline" size={22} color={index === centerPages.length - 1 ? theme.resident.muted : theme.resident.accentText} accessible={false} />
+                        </Pressable>
+                      </View> : null} />
+                  </View>;
+                })}
+              </ScrollView> : null}
+            </View>
+          ) : null}
+          {routeSet && route.status === 'done' ? (
+            <View accessibilityLiveRegion="polite" style={[styles.rankedCard, { backgroundColor: theme.resident.card, borderColor: theme.resident.border }]} testID={`ranked-compute-ms-${route.computeMs}`}>
+              <View style={styles.routeLegend}>
+                {(ranked?.status === 'ok' ? ranked.paths : bestRoute ? [bestRoute] : []).map((path, index) => (
+                  <View key={index} style={styles.routeLegendItem}
+                    testID={['ranked-route', travelMode, route.result.provenance.graphVersion, route.result.provenance.conditionsRevision, selectedCenterId, index + 1, ...path.edgeIds].join('|')}>
+                    <View style={[styles.routeNumber, { backgroundColor: ROUTE_COLORS[index] }]}>
+                      <ThemedText style={styles.routeNumberText}>{index + 1}</ThemedText>
+                    </View>
+                    <ThemedText type="small" style={styles.routeMetric} accessibilityLabel={`Route ${index + 1}${index === 0 ? ', recommended' : ''}, ${Math.round(path.distanceMeters)} meters${path.durationSeconds === null ? '' : `, ${Math.max(1, Math.round(path.durationSeconds / 60))} minutes`}`}>
+                      {path.durationSeconds === null ? `${Math.round(path.distanceMeters)} m` : `${Math.max(1, Math.round(path.durationSeconds / 60))} min`}
+                    </ThemedText>
+                  </View>
+                ))}
+              </View>
+              {walkingPilot ? <ThemedText type="small">Pilot routes use synthetic flood depths.</ThemedText> : null}
+              {ranked?.status === 'ok' && routeSet.routes.length < 3 ? <ThemedText type="small">Only {routeSet.routes.length} eligible {routeSet.routes.length === 1 ? 'route' : 'routes'} to this center.</ThemedText> : null}
+            </View>
+          ) : null}
         </ScrollView>
-        {selectedCenter ? <View style={[styles.selectedActions, { backgroundColor: theme.resident.card, borderColor: theme.resident.border }]} onLayout={event => { const height = Math.ceil(event.nativeEvent.layout.height); setSelectedActionsHeight(current => current === height ? current : height); }}>
-          <View style={styles.clearRoute}><PrimaryButton presentation="resident" compact label="Clear route / Show all" leadingIcon={<Ionicons name="map-outline" size={18} color={theme.resident.onAccent} />} onPress={handleShowAll} /></View>
-          <Pressable accessibilityRole="button" accessibilityLabel={selectedControlsExpanded ? 'Hide map controls' : 'Show map controls'} accessibilityState={{ expanded: selectedControlsExpanded }} onPress={() => setSelectedControlsExpanded(value => !value)} style={[styles.selectedControlsToggle, { backgroundColor: theme.resident.surface, borderColor: theme.resident.border }]}>
-            <Ionicons name="options-outline" size={18} color={theme.resident.accentText} />
-            <ThemedText type="small" style={{ color: theme.resident.accentText }}>Controls</ThemedText>
-          </Pressable>
-        </View> : null}
-      </Animated.View>
-      {resident ? <Animated.View pointerEvents="box-none" style={[styles.reveal, revealMotion]}><Pressable accessibilityRole="button" accessibilityLabel={mapNavHidden ? 'Show bottom tabs' : 'Hide bottom tabs'} accessibilityState={{ expanded: !mapNavHidden }} onTouchStart={event => event.stopPropagation()} onPress={event => { event.stopPropagation(); Keyboard.dismiss(); setMapNavHidden(!mapNavHidden); }} style={[styles.revealButton, { backgroundColor: theme.resident.card, borderColor: theme.resident.border }]}><Ionicons name={mapNavHidden ? 'chevron-up' : 'chevron-down'} size={20} color={theme.resident.text} /></Pressable></Animated.View> : null}
+      </View>
+      {controls}
     </NativeAnimated.View> : null}
-    {listMounted ? <NativeAnimated.ScrollView pointerEvents={view === 'list' ? 'auto' : 'none'} accessibilityElementsHidden={view !== 'list'} importantForAccessibility={view === 'list' ? 'auto' : 'no-hide-descendants'} style={[StyleSheet.absoluteFill, { backgroundColor: theme.background, opacity: viewProgress.interpolate({ inputRange: [0, 1], outputRange: [1, 0] }) }]} contentContainerStyle={[styles.list, { paddingTop: coveredTop, paddingBottom: resident ? fullTabInset + 20 : 20 }]} keyboardShouldPersistTaps="handled">
+    {listMounted ? <NativeAnimated.ScrollView pointerEvents={view === 'list' ? 'auto' : 'none'} accessibilityElementsHidden={view !== 'list'} importantForAccessibility={view === 'list' ? 'auto' : 'no-hide-descendants'} style={[StyleSheet.absoluteFill, { backgroundColor: theme.background, opacity: viewProgress.interpolate({ inputRange: [0, 1], outputRange: [1, 0] }) }]} contentContainerStyle={[styles.list, { paddingTop: toolbarClearance, paddingBottom: resident ? fullTabInset + 20 : 20 }]} keyboardShouldPersistTaps="handled">
       <ThemedText type="small" themeColor="textSecondary">Showing {filteredCenters.length} Locations</ThemedText>
-      <LocationStatusCard state={location.state} onAction={handleLocationAction} />
+      <LocationStatusCard state={location.state} onAction={handleLocationAction} reducedMotion={reducedMotion} />
       <OfflineRouteCard {...diagnosticProps} dense />
       {feedback}
       <View style={[styles.group, { backgroundColor: theme.resident.card, borderColor: theme.resident.border }]}>
@@ -534,24 +650,71 @@ export function CentersContent({
         </Pressable>)}
       </View>
     </NativeAnimated.ScrollView> : null}
-    <View pointerEvents="box-none" style={[styles.topControls, avoidingSearch && searchReveal > 0 && { top: 12 - searchReveal }]} onLayout={e => { const height = Math.ceil(e.nativeEvent.layout.height); setTopControlsHeight(current => current === height ? current : height); revealSearch.current(); }}>
-      {avoidingSearch && compactSearch ? null : toolbar}
-      {view === 'map' && searchExpanded ? centerSearch : null}
-    </View>
-    <Modal visible={confirmBlocking && isFocused && view === 'map'} transparent animationType="none" onRequestClose={() => setConfirmBlocking(false)}>
-      <View style={[styles.confirmBackdrop, { backgroundColor: theme.resident.scrim }]}>
-        <View accessibilityViewIsModal style={[styles.confirmCard, { backgroundColor: theme.resident.card, borderColor: theme.resident.border }]}>
-          <ThemedText type="residentHeader" accessibilityRole="header" style={{ fontSize: 20, lineHeight: 26 }}>Block a road?</ThemedText>
-          <ThemedText type="small">Continue to choose a road you cannot pass. Blocked roads will be avoided by routes on this phone.</ThemedText>
-          <View style={styles.confirmActions}>
-            <View style={styles.confirmAction}><PrimaryButton presentation="resident" label="Cancel" variant="secondary" onPress={() => setConfirmBlocking(false)} /></View>
-            <View style={styles.confirmAction}><PrimaryButton presentation="resident" label="Confirm" onPress={() => { setConfirmBlocking(false); setMarking(true); }} /></View>
-          </View>
+    <View pointerEvents="box-none" style={[styles.topControls, searchOffset > 0 && { top: 12 - searchOffset }]}>
+      <View pointerEvents="box-none" testID="centers-search-toolbar">
+        <View pointerEvents={mapSearchOpen ? 'none' : 'box-none'} accessibilityElementsHidden={mapSearchOpen}
+          importantForAccessibility={mapSearchOpen ? 'no-hide-descendants' : 'auto'} style={mapSearchOpen && styles.hiddenToolbar}
+          onLayout={e => { const height = Math.ceil(e.nativeEvent.layout.height); setTopControlsHeight(current => current === height ? current : height); revealSearch.current(); }}>
+          {toolbar}
         </View>
+        {mapSearchOpen ? expandedSearch : null}
       </View>
-    </Modal>
+      {mapMounted ? <View pointerEvents="box-none" style={[styles.mapActions, view !== 'map' && styles.hiddenMapActions, searchOffset > 0 && { marginTop: searchOffset }]}>
+        <View pointerEvents="box-none" style={styles.routingStatus}>
+          <OfflineRouteCard {...diagnosticProps} compact maxDetailsHeight={Math.max(60, Math.min(180, Math.round(mapHeight / 3) - 46))} />
+        </View>
+        <View pointerEvents={mapSearchOpen ? 'none' : 'auto'} accessibilityElementsHidden={mapSearchOpen}
+          importantForAccessibility={mapSearchOpen ? 'no-hide-descendants' : 'auto'} style={mapSearchOpen && styles.hiddenToolbar}>
+          <RainfallAdvisory active={routeActive && view === 'map' && !mapSearchOpen} />
+        </View>
+        {zoomControls}
+      </View> : null}
+    </View>
   </View>;
 }
+function MapActionButton({ label, icon, onPress, reducedMotion, busy = false }: {
+  label: string;
+  icon: keyof typeof Ionicons.glyphMap;
+  onPress: () => void;
+  reducedMotion: boolean;
+  busy?: boolean;
+}) {
+  const { resident } = useTheme();
+  const [highlighted, setHighlighted] = useState(false);
+  const opacity = useRef(new NativeAnimated.Value(0)).current;
+  const fade = useRef<ReturnType<typeof NativeAnimated.timing> | null>(null);
+
+  useEffect(() => () => fade.current?.stop(), []);
+
+  const handlePress = () => {
+    fade.current?.stop();
+    opacity.setValue(1);
+    setHighlighted(true);
+    fade.current = NativeAnimated.timing(opacity, {
+      toValue: 0,
+      delay: 3_000,
+      duration: reducedMotion ? 0 : 180,
+      isInteraction: false,
+      useNativeDriver: true,
+    });
+    fade.current.start(({ finished }) => {
+      if (finished) setHighlighted(false);
+    });
+    onPress();
+  };
+
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={label}
+      accessibilityState={{ disabled: busy, busy }} disabled={busy}
+      onPress={handlePress} style={styles.controlButton}>
+      {highlighted ? <NativeAnimated.View pointerEvents="none" style={[styles.controlHighlight, { position: 'absolute', opacity }]}>
+        <FloatingTabHighlight style={StyleSheet.absoluteFill} />
+      </NativeAnimated.View> : null}
+      <Ionicons name={icon} size={22} color={highlighted ? resident.accentText : resident.muted} accessible={false} />
+    </Pressable>
+  );
+}
+
 const styles = StyleSheet.create({
   root: { flex: 1, minHeight: 0, marginHorizontal: -24, marginBottom: -16 },
   mapRoot: { marginTop: -Spacing.three },
@@ -562,23 +725,36 @@ const styles = StyleSheet.create({
   list: { paddingHorizontal: 16, gap: 8 }, group: { borderWidth: 1, borderRadius: 16, overflow: 'hidden' },
   map: { flex: 1, minHeight: 220, overflow: 'hidden' },
   topControls: { position: 'absolute', top: 12, left: 16, right: 16, gap: 8, zIndex: 2 },
+  hiddenToolbar: { opacity: 0 },
   mapToolbar: { paddingHorizontal: 0, paddingBottom: 0, marginTop: 0 },
-  search: { alignSelf: 'flex-start', borderRadius: 24, borderWidth: 1, minHeight: 44, flexDirection: 'row', alignItems: 'center', elevation: 4 },
-  searchExpanded: { alignSelf: 'stretch' },
-  searchButton: { width: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
-  input: { flex: 1, minWidth: 0, minHeight: 44, paddingVertical: 8 },
+  search: { alignSelf: 'flex-start', borderRadius: 24, borderWidth: 1, minHeight: 46, flexDirection: 'row', alignItems: 'center', elevation: 4 },
+  expandedSearchRow: { flexDirection: 'row', alignItems: 'stretch', gap: 6 },
+  collapseSearchButton: { alignSelf: 'stretch', borderRadius: 14 },
+  expandedSearchField: { flex: 1, minWidth: 0, alignSelf: 'stretch' },
+  searchButton: { width: 44, minHeight: 46, alignItems: 'center', justifyContent: 'center' },
+  searchGlyph: { minHeight: 0 },
+  input: { flex: 1, minWidth: 0, alignSelf: 'stretch', paddingVertical: 8 },
   overlay: { position: 'absolute', left: 16, right: 16 }, overlayContent: { gap: 6 },
-  controlRow: { flexDirection: 'row', alignItems: 'stretch', borderRadius: 24, borderWidth: 1, overflow: 'hidden' },
+  controlRow: { position: 'absolute', left: 16, right: 16, flexDirection: 'row', alignItems: 'stretch', paddingHorizontal: 4, borderRadius: 24, borderWidth: 1, overflow: 'hidden' },
   controlButton: { flex: 1, minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center', gap: Spacing.half, paddingHorizontal: Spacing.one, paddingVertical: Spacing.one },
-  controlLabel: { textAlign: 'center', flexShrink: 1 },
+  controlHighlight: { width: 40, height: 40 },
+  locationIcon: { position: 'relative', width: 22, height: 22 },
+  locationDot: { position: 'absolute', top: -1, right: -3, width: 10, height: 10, borderRadius: 5, borderWidth: 1.5 },
   zoomButton: { width: 44, minHeight: 44, flexShrink: 0, justifyContent: 'center', alignItems: 'center' },
+  mapActions: { flexDirection: 'row', alignItems: 'flex-start', gap: Spacing.two },
+  hiddenMapActions: { display: 'none' },
+  routingStatus: { flex: 1, minWidth: 0 },
+  zoomControls: { flexShrink: 0, flexDirection: 'row', alignItems: 'center', borderRadius: 24, borderWidth: 1, elevation: 4 },
+  zoomDivider: { width: StyleSheet.hairlineWidth, height: 20 },
   action: { minWidth: 44, minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingHorizontal: 8 },
-  selectedActions: { flexDirection: 'row', alignItems: 'stretch', gap: Spacing.two, marginTop: Spacing.one, padding: Spacing.one, borderWidth: 1, borderRadius: 16 },
-  clearRoute: { flex: 1, minWidth: 0 },
-  selectedControlsToggle: { minWidth: 44, minHeight: 44, justifyContent: 'center', alignItems: 'center', paddingHorizontal: Spacing.two, borderRadius: 12, borderWidth: 1 },
+  rankedCard: { borderWidth: 1, borderRadius: 16, paddingHorizontal: Spacing.three, paddingVertical: Spacing.two },
+  centerPages: { alignItems: 'flex-start' },
+  travelModes: { flexDirection: 'row', alignItems: 'center' },
+  travelModeButton: { width: 44, height: 44, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+  routeLegend: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.two },
+  routeLegendItem: { flexDirection: 'row', alignItems: 'center', gap: Spacing.one },
+  routeNumber: { width: 22, height: 22, borderRadius: 11, justifyContent: 'center', alignItems: 'center' },
+  routeNumberText: { color: '#FFFFFF', fontSize: 12, lineHeight: 16, fontWeight: '700' },
+  routeMetric: { flexShrink: 1 },
   feedback: { flexDirection: 'row', alignItems: 'center', gap: 8, borderRadius: 16, padding: 12 }, empty: { padding: 12, fontSize: 13 },
-  reveal: { position: 'absolute', alignSelf: 'center', zIndex: 3, elevation: 5 }, revealButton: { width: 48, height: 44, borderWidth: 1, borderRadius: 24, alignItems: 'center', justifyContent: 'center', elevation: 5 },
-  confirmBackdrop: { flex: 1, justifyContent: 'center', padding: 24 },
-  confirmCard: { borderRadius: 24, borderWidth: 1, padding: 24, gap: 16, maxWidth: 440, width: '100%', alignSelf: 'center' },
-  confirmActions: { flexDirection: 'row', gap: 12 }, confirmAction: { flex: 1 },
 });

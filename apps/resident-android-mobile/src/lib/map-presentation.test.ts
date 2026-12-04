@@ -6,7 +6,6 @@ describe('Android-local map message boundary', () => {
     for (const message of [
       { type: 'BACKGROUND_TAPPED' }, { type: 'MARKER_TAPPED', payload: { markerId: 'incident' } },
       { type: 'PICKER_MOVED', payload: { lat: 14.68, lng: 121.12 } },
-      { type: 'MAP_TAPPED', payload: { lat: 14.68, lng: 121.12 } },
       { type: 'MAP_MOVED', payload: { center: { lat: 14.68, lng: 121.12 }, zoom: 17 } },
       { type: 'MAP_READY' }, { type: 'MAP_ERROR' },
     ]) expect(readMapMessage(JSON.stringify(message))).toEqual(message);
@@ -15,7 +14,6 @@ describe('Android-local map message boundary', () => {
     for (const value of ['{', 'null', '[]', '{}', '{"type":"UNKNOWN"}',
       '{"type":"MARKER_TAPPED","payload":null}', '{"type":"MARKER_TAPPED","payload":{"markerId":42}}',
       '{"type":"PICKER_MOVED","payload":{"lat":121,"lng":14}}',
-      '{"type":"MAP_TAPPED","payload":{"lat":"14","lng":121}}',
       '{"type":"MAP_MOVED","payload":{"center":{"lat":14,"lng":121},"zoom":null}}',
     ]) expect(readMapMessage(value)).toBeNull();
   });

@@ -18,7 +18,6 @@ import {
   Moon,
   QrCode,
   ReceiptText,
-  Recycle,
   Route,
   ScrollText,
   Settings,
@@ -75,7 +74,6 @@ const NAV_GROUPS: NavGroup[] = [
       { href: '/incident-map', label: 'Incident map', icon: MapPin },
       { href: '/health', label: 'Health', icon: Heart, exactMatch: true },
       { href: '/health/applicants', label: 'Medical Applicants', icon: MedicalApplicantIcon },
-      { href: '/waste-management', label: 'Waste Management', icon: Recycle },
     ],
   },
   {

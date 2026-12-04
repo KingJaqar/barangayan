@@ -4,9 +4,9 @@
  * actual categories always come from its own `incident_categories` rows.
  */
 export const SEED_INCIDENT_CATEGORIES = [
-  { name: 'Damaged light post', isTrashRelated: false },
-  { name: 'Uneven/damaged road', isTrashRelated: false },
-  { name: 'Blocked drainage', isTrashRelated: true },
-  { name: 'Illegal dumping', isTrashRelated: true },
-  { name: 'Flooding', isTrashRelated: false },
+  { name: 'Damaged light post' },
+  { name: 'Uneven/damaged road' },
+  { name: 'Blocked drainage' },
+  { name: 'Illegal dumping' },
+  { name: 'Flooding' },
 ] as const;

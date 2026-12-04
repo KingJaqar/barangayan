@@ -22,8 +22,6 @@ const url = await new Promise((resolve, reject) => {
 const editors = [
   { screen: 'Services', title: 'Edit service', trigger: 'Edit service', fields: 23, table: 'document_types' },
   { screen: 'Announcements', title: 'Edit announcement', trigger: /^Edit Community/, fields: 5, table: 'announcements' },
-  { screen: 'Waste Management', title: 'Edit collection zone', trigger: 'Edit', fields: 2, table: 'waste_zones' },
-  { screen: 'Waste Management', title: 'Edit collection schedule', trigger: 'Edit', schedule: true, fields: 5, table: 'waste_collection_schedules' },
   { screen: 'Hub', title: 'Edit Hub entry', trigger: 'Edit Flood preparedness', fields: 10, table: 'emergency_information' },
   { screen: 'Evacuation Centers', title: 'Edit evacuation center', trigger: 'Edit Town Center Elementary School', fields: 10, table: 'evacuation_centers' },
   { screen: 'FAQ Content', title: 'Edit FAQ article', trigger: 'Edit', fields: 5, table: 'faq_articles' },
@@ -68,8 +66,6 @@ try {
       }, scenario.dark);
       for (const editor of editors) {
         await page.getByRole('combobox', { name: 'Screen preview' }).selectOption(editor.screen);
-        if (editor.schedule) await page.getByRole('button', { name: /^Schedules/ }).click();
-        else if (editor.screen === 'Waste Management') await page.getByRole('button', { name: /^Zones/ }).click();
         const trigger = page.getByRole('button', { name: editor.trigger, exact: typeof editor.trigger === 'string' }).first();
         await trigger.scrollIntoViewIfNeeded();
         const before = await trigger.boundingBox();
@@ -155,14 +151,12 @@ try {
       await page.goto(url);
       for (const editor of editors) {
         await page.getByRole('combobox', { name: 'Screen preview' }).selectOption(editor.screen);
-        if (editor.schedule) await page.getByRole('button', { name: /^Schedules/ }).click();
-        else if (editor.screen === 'Waste Management') await page.getByRole('button', { name: /^Zones/ }).click();
         const trigger = page.getByRole('button', { name: editor.trigger, exact: typeof editor.trigger === 'string' }).first();
         await trigger.click();
         const dialog = page.getByRole('dialog', { name: editor.title, exact: true });
         const first = dialog.locator('input:not([type=hidden]),textarea').first();
         const original = await first.inputValue();
-        await first.fill(editor.schedule ? '07:30' : 'Unsaved draft');
+        await first.fill('Unsaved draft');
         await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
         await dialog.waitFor({ state: 'detached' });
         await trigger.click();

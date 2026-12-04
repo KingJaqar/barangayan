@@ -119,7 +119,8 @@ export function RoutingMap({
 }: RoutingMapProps) {
   const { element, colors } = useMapColors();
   const reducedMotion = useSyncExternalStore(subscribeToMotion, readReducedMotion, () => false);
-  const [tilesLoading, setTilesLoading] = useState(true);
+  const showTiles = process.env.NEXT_PUBLIC_ROUTING_PILOT !== '1';
+  const [tilesLoading, setTilesLoading] = useState(showTiles);
   const tileEvents = useMemo(() => ({ loading: () => setTilesLoading(true), load: () => setTilesLoading(false) }), []);
   const palette = useMemo(() => colors ? {
     road: { color: colors.road, weight: 3, opacity: 0.75 },
@@ -168,12 +169,12 @@ export function RoutingMap({
       <div className={`${mapStyles.mapFrame} ${styles.mapFrame}`}>
         {colors && palette ? <MapContainer className={mapStyles.map} center={[14.6803, 121.1187]} zoom={16} renderer={renderer} preferCanvas
           fadeAnimation={!reducedMotion} zoomAnimation={!reducedMotion}>
-          <TileLayer
+          {showTiles && <TileLayer
             attribution={`&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors · Routing data: ${attribution}`}
             url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
             maxZoom={19}
             eventHandlers={tileEvents}
-          />
+          />}
           <FitCoverage coverage={coverage} />
           <MapViewportControls viewport={element} boundary={coverageBoundary} boundaryLabel="Show whole routing coverage"
             markers={[]} defaultCenter={{ lat: 14.6803, lng: 121.1187 }} defaultZoom={16} />
@@ -242,6 +243,7 @@ export function RoutingMap({
           <span><i className={styles.selectedKey} aria-hidden="true" /> Selected</span>
           <span><i className={styles.centerKey} aria-hidden="true" /> Center</span>
           <span><i className={styles.entranceKey} aria-hidden="true" /> Entrance</span>
+          {!showTiles && <span>{attribution}</span>}
         </div>
         <div className={`${mapStyles.mapActivity} ${styles.mapLoading}`} data-active={tilesLoading || undefined} role="status" aria-live="polite">
           {tilesLoading && <><Spinner /> Loading map…</>}

@@ -82,6 +82,7 @@ export default async function MapsPage() {
         position: { lat: pos.lat, lng: pos.lng },
         kind: 'evacuation' as const,
         label: c.name,
+        color: c.pin_color,
         capacity: c.capacity,
         currentOccupancy: c.current_occupancy,
       };

@@ -1,5 +1,7 @@
 import type { LatLng, MapBridgeInboundMessage, MapBridgeOutboundMessage } from '@barangayan/shared';
 
+export const MAP_ATTRIBUTION_CLEARANCE = 24;
+
 /** Android-local presentation commands; the shared routing/picker protocol stays intact. */
 export interface MapPresentation {
   selectedMarkerId: string | null;
@@ -15,7 +17,7 @@ export interface MapPresentation {
 export type LocalMapInboundMessage = MapBridgeInboundMessage
   | { type: 'SET_PRESENTATION'; payload: MapPresentation | null }
   | { type: 'ZOOM'; payload: { delta: 1 | -1 } }
-  | { type: 'FIT_BOUNDARY' }
+  | { type: 'FIT_BOUNDARY'; payload?: MapPresentation['padding'] }
   | { type: 'FLY_TO'; payload: LatLng & { zoom: number } };
 
 type LocalMapOutboundMessage = MapBridgeOutboundMessage | { type: 'BACKGROUND_TAPPED' };
@@ -39,7 +41,7 @@ export function readMapMessage(data: string): LocalMapOutboundMessage | null {
     case 'MAP_READY': case 'MAP_ERROR': case 'BACKGROUND_TAPPED': return { type: value.type };
     case 'MARKER_TAPPED': return record(value.payload) && typeof value.payload.markerId === 'string'
       ? { type: value.type, payload: { markerId: value.payload.markerId } } : null;
-    case 'MAP_TAPPED': case 'PICKER_MOVED': return isMapPosition(value.payload)
+    case 'PICKER_MOVED': return isMapPosition(value.payload)
       ? { type: value.type, payload: value.payload } : null;
     case 'MAP_MOVED': return record(value.payload) && isMapPosition(value.payload.center)
       && typeof value.payload.zoom === 'number' && Number.isFinite(value.payload.zoom)

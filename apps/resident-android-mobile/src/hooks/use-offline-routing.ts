@@ -1,4 +1,3 @@
-import * as Crypto from 'expo-crypto';
 import { useEffect, useSyncExternalStore } from 'react';
 import { AppState } from 'react-native';
 
@@ -7,13 +6,9 @@ import {
   STORE_FILES,
   acceptConditions,
   activatePack,
-  addAvoidance,
   openStore,
-  serializeAvoidance,
   type ActivationDeferral,
-  type AddAvoidanceResult,
   type LoadedPack,
-  type LocalAvoidanceRecord,
   type OpenedStore,
   type PackRejection,
   type PackRepair,
@@ -21,6 +16,7 @@ import {
   type StoredConditions,
 } from '@/lib/offline-routing';
 import { bundledAmpidPack, bundledAmpidPackVersion, documentRoutingStorage } from '@/lib/offline-routing-storage';
+import { walkingPilot } from '@/lib/walking-pilot';
 import { supabase } from '@/lib/supabase';
 
 /** Plan section 4: conditions requests have an 8 s deadline and refresh every 30 s while visible, backing off to 5 minutes. */
@@ -33,9 +29,6 @@ export interface OfflineRoutingState {
   pack: LoadedPack | null;
   packProblem: PackRejection | null;
   repair: PackRepair;
-  avoidance: LocalAvoidanceRecord[];
-  unresolvedAvoidanceIds: string[];
-  avoidanceUnreadable: boolean;
   conditions: StoredConditions | null;
   /** Consecutive failed conditions requests; 0 after a success. */
   conditionsFailures: number;
@@ -50,9 +43,6 @@ const INITIAL: OfflineRoutingState = {
   pack: null,
   packProblem: null,
   repair: 'none',
-  avoidance: [],
-  unresolvedAvoidanceIds: [],
-  avoidanceUnreadable: false,
   conditions: null,
   conditionsFailures: 0,
   conditionsCheckedAt: null,
@@ -124,9 +114,6 @@ class OfflineRoutingController {
         pack: opened.pack,
         packProblem: opened.packProblem,
         repair: opened.repair,
-        avoidance: opened.avoidance,
-        unresolvedAvoidanceIds: opened.unresolvedAvoidanceIds,
-        avoidanceUnreadable: opened.avoidanceUnreadable,
         conditions: opened.conditions,
       });
     });
@@ -134,7 +121,7 @@ class OfflineRoutingController {
 
   /** Activates the bundled graph when it differs from the active one and its restrictions map. */
   private async upgradeFromBundle(): Promise<void> {
-    const { pack, avoidance, conditions } = this.state;
+    const { pack, conditions } = this.state;
     if (pack === null || this.storeState === null) return;
     const bundledVersion = bundledAmpidPackVersion();
     if (bundledVersion === null || bundledVersion === pack.graph.version) {
@@ -148,16 +135,15 @@ class OfflineRoutingController {
       state: this.storeState,
       candidate,
       current: pack,
-      avoidance,
       conditions,
       fetchConditions: fetchSnapshot,
       now: () => new Date(),
     });
     if (result.status === 'activated') {
       this.storeState = result.state;
-      this.set({ pack: result.pack, avoidance: result.avoidance, unresolvedAvoidanceIds: result.unresolvedAvoidanceIds, conditions: result.conditions, pendingUpdate: null });
+      this.set({ pack: result.pack, conditions: result.conditions, pendingUpdate: null });
     } else if (result.status === 'deferred') {
-      this.set({ pendingUpdate: { graphVersion: bundledVersion, reason: result.reason }, unresolvedAvoidanceIds: result.unresolvedAvoidanceIds.length > 0 ? result.unresolvedAvoidanceIds : this.state.unresolvedAvoidanceIds });
+      this.set({ pendingUpdate: { graphVersion: bundledVersion, reason: result.reason } });
     }
   }
 
@@ -173,7 +159,7 @@ class OfflineRoutingController {
         await this.upgradeFromBundle();
         const active = this.state.pack ?? pack;
         const raw = await fetchSnapshot(active.graph.version);
-        const accepted = acceptConditions(this.state.conditions, raw, ROUTING_AREA_ID, active.graph.version, new Date());
+        const accepted = acceptConditions(this.state.conditions, raw, ROUTING_AREA_ID, active.graph.version, new Date(), walkingPilot);
         if (accepted.ok) {
           const previous = this.state.conditions;
           // An unchanged revision only refreshes the check time; keeping the snapshot object
@@ -185,7 +171,13 @@ class OfflineRoutingController {
           const stored = unchanged ? { ...accepted.stored, snapshot: previous.snapshot } : accepted.stored;
           await this.storage.writeText(STORE_FILES.conditions, JSON.stringify(stored));
           this.set({ conditions: stored });
-        } else if (accepted.reason !== 'older') {
+        } else if (walkingPilot || accepted.reason !== 'older') {
+          if (walkingPilot && this.state.conditions && (accepted.reason === 'other_graph' || accepted.reason === 'conflict')) {
+            const stored: StoredConditions = { ...this.state.conditions,
+              pilotProblem: accepted.reason === 'other_graph' ? 'graph_not_active' : 'snapshot_outdated' };
+            this.set({ conditions: stored });
+            await this.storage.writeText(STORE_FILES.conditions, JSON.stringify(stored));
+          }
           throw new Error(`conditions ${accepted.reason}`);
         }
         this.set({ conditionsFailures: 0, conditionsCheckedAt: Date.now() });
@@ -198,27 +190,6 @@ class OfflineRoutingController {
       this.refreshing = null;
     });
     return this.refreshing;
-  }
-
-  markSegment(edgeId: string): Promise<AddAvoidanceResult> {
-    return this.run(async () => {
-      const pack = this.state.pack;
-      if (pack === null) return { ok: false, reason: 'unknown_segment' } as const;
-      const result = addAvoidance(this.state.avoidance, pack.graph, edgeId, Crypto.randomUUID(), new Date());
-      if (!result.ok) return result;
-      await this.storage.writeText(STORE_FILES.avoidance, serializeAvoidance(result.records));
-      this.set({ avoidance: result.records });
-      return result;
-    });
-  }
-
-  /** Explicit removal by the resident; never removes a verified closure. */
-  unmarkSegment(recordId: string): Promise<void> {
-    return this.run(async () => {
-      const records = this.state.avoidance.filter(record => record.id !== recordId);
-      await this.storage.writeText(STORE_FILES.avoidance, serializeAvoidance(records));
-      this.set({ avoidance: records, unresolvedAvoidanceIds: this.state.unresolvedAvoidanceIds.filter(id => id !== recordId) });
-    });
   }
 }
 
@@ -273,7 +244,5 @@ export function useOfflineRouting(active: boolean) {
   return {
     state,
     refreshConditions: () => offlineRouting.refreshConditions(),
-    markSegment: (edgeId: string) => offlineRouting.markSegment(edgeId),
-    unmarkSegment: (recordId: string) => offlineRouting.unmarkSegment(recordId),
   };
 }

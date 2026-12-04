@@ -59,7 +59,6 @@ export function SettingsForm({ barangayId }: { barangayId: string }) {
   const [features, setFeatures] = useState({
     allowGuestCheckIn: true,
     requireIdVerification: true,
-    enableWasteNotifications: true,
     enableEmergencyAlerts: true,
     enableAdminAuditLog: true,
   });
@@ -222,7 +221,6 @@ export function SettingsForm({ barangayId }: { barangayId: string }) {
           <div className={styles.togglePanel}>
             <SettingSwitch title="Allow Guest Check-In" description="Guests can mark themselves present at evacuation centers." checked={features.allowGuestCheckIn} onChange={() => handleFeatureToggle('allowGuestCheckIn')} />
             <SettingSwitch title="Require ID Verification" description="Residents must verify a government ID before accessing services." checked={features.requireIdVerification} onChange={() => handleFeatureToggle('requireIdVerification')} />
-            <SettingSwitch title="Waste Collection Notifications" description="Push reminders before scheduled pickups." checked={features.enableWasteNotifications} onChange={() => handleFeatureToggle('enableWasteNotifications')} />
             <SettingSwitch title="Emergency Alerts" description="Broadcast DRRM advisories to residents." checked={features.enableEmergencyAlerts} onChange={() => handleFeatureToggle('enableEmergencyAlerts')} />
           </div>
         </section>

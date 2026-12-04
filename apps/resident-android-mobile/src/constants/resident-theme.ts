@@ -57,6 +57,7 @@ export function getResidentTheme(mode: 'light' | 'dark', selectedAccent: string)
   const dangerFill = '#8F1D1D';
   const success = tone('#0F6E5B');
   const warning = tone('#B86E00');
+  const rainfallYellow = tone('#C2A000');
   const info = tone('#2563EB');
   const rose = tone('#C2416B');
   const callFill = '#E8930C';
@@ -77,6 +78,7 @@ export function getResidentTheme(mode: 'light' | 'dark', selectedAccent: string)
     dangerFillNeedsOutline: contrast(dangerFill, card) < 3,
     success: success.ink, successSoft: success.soft,
     warning: warning.ink, warningSoft: warning.soft,
+    rainfallYellow: rainfallYellow.ink,
     info: info.ink, infoSoft: info.soft,
     onWarning: foreground(warning.ink), onInfo: foreground(info.ink),
     callFill, onCallFill: foreground(callFill), callNeedsOutline: contrast(callFill, card) < 3,

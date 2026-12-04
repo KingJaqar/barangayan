@@ -2,12 +2,11 @@
 
 import { Eye } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
-import { SegmentedFilter } from '@/components/admin/segmented-filter';
 import { EditableDataTable, type EditableDataTableColumn } from '@/components/admin/editable-data-table';
 import { ProfileTablePanel } from '@/components/admin/profile-table-panel';
 import { TableDetailDialog } from '@/components/admin/table-detail-dialog';
 import { useConfiguredTableBrowse } from '@/hooks/use-pilot-table-browse';
-import { contentArchiveConfig, type ContentArchiveRow, type ContentArchiveSection } from '@/lib/admin-tables/archive-sections';
+import { CONTENT_ARCHIVE_CONFIG, type ContentArchiveRow } from '@/lib/admin-tables/archive-sections';
 import type { BrowseResult, BrowseState } from '@/lib/admin-tables/browse-state';
 import type { QueryOutcome } from '@/lib/admin-tables/queries/browse';
 
@@ -25,11 +24,11 @@ function detail(value: unknown): ReactNode {
   return String(value);
 }
 
-export function ArchivedContentRecords({ name, label, result, requestedState }: {
-  name: ContentArchiveSection; label: string;
+export function ArchivedContentRecords({ label, result, requestedState }: {
+  label: string;
   result: QueryOutcome<BrowseResult<ContentArchiveRow>>; requestedState: BrowseState;
 }) {
-  const browse = useConfiguredTableBrowse(contentArchiveConfig(name), requestedState, result, true);
+  const browse = useConfiguredTableBrowse(CONTENT_ARCHIVE_CONFIG, requestedState, result, true);
   const [selection, setSelection] = useState<string | null>(null);
   const selected = browse.value?.rows.find(row => row.id === selection);
   const columns: EditableDataTableColumn<ContentArchiveRow>[] = [
@@ -41,11 +40,7 @@ export function ArchivedContentRecords({ name, label, result, requestedState }: 
         onClick={event => { event.stopPropagation(); setSelection(row.id); }}><Eye size={20} aria-hidden="true" /></button> },
   ];
   return <>
-    <ProfileTablePanel label={`${label} archived records`} browse={browse}
-      filters={name === 'waste-management' ? <SegmentedFilter label="Archived waste records" value={browse.state.filters.kind} disabled={browse.pending}
-        onChange={kind => { setSelection(null); void browse.commit({ filters: { kind } }); }} options={[
-          { value: 'zones', label: 'Zones' }, { value: 'schedules', label: 'Schedules' }, { value: 'incidents', label: 'Dumping reports' },
-        ]} /> : undefined}>
+    <ProfileTablePanel label={`${label} archived records`} browse={browse}>
       <EditableDataTable columns={columns} rows={browse.value?.rows ?? []} rowKey={row => row.id}
         onRowClick={row => setSelection(row.id)} emptyLabel="No archived records found."
         resizableColumns tableMinWidth={800} density="compact" />

@@ -1,6 +1,6 @@
 'use client';
 
-import type { ConfirmedOrigin, LatLng, LocationFix } from '@barangayan/shared';
+import { evacuationPinColorSchema, type ConfirmedOrigin, type LatLng, type LocationFix } from '@barangayan/shared';
 import type { MultiPolygon, Polygon } from 'geojson';
 import L from 'leaflet';
 import { ChevronDown, RotateCcw } from 'lucide-react';
@@ -287,18 +287,23 @@ export function CentersMap({
             </>
           ) : null}
 
-          {visibleCenters.map((center) => (
-            <Marker
-              key={center.id}
-              position={[center.position.lat, center.position.lng]}
-              icon={center.id === selectedCenterId ? selectedCenterIcon : centerIcon}
-              eventHandlers={{ click: () => onSelectCenter(center.id) }}>
-              <Popup>
-                <p className="font-semibold">{center.name}</p>
-                {center.address ? <p className="text-xs">{center.address}</p> : null}
-              </Popup>
-            </Marker>
-          ))}
+          {visibleCenters.map((center) => {
+            const color = evacuationPinColorSchema.safeParse(center.pin_color).data;
+            const selected = center.id === selectedCenterId;
+            return (
+              <Marker
+                key={center.id}
+                position={[center.position.lat, center.position.lng]}
+                icon={color ? createIcon(color) : selected ? selectedCenterIcon : centerIcon}
+                zIndexOffset={selected ? 1000 : 0}
+                eventHandlers={{ click: () => onSelectCenter(center.id) }}>
+                <Popup>
+                  <p className="font-semibold">{center.name}</p>
+                  {center.address ? <p className="text-xs">{center.address}</p> : null}
+                </Popup>
+              </Marker>
+            );
+          })}
 
           {routePoints && routePoints.length > 1 ? (
             <Polyline positions={routePoints.map((p) => [p.lat, p.lng])} pathOptions={{ color: 'var(--primary)', weight: 4, opacity: 0.85 }} />

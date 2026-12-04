@@ -9,19 +9,18 @@
 -- rows; the admin onboarding flow (future) will handle that. This only
 -- back-fills existing barangays at deploy time.
 
-insert into public.incident_categories (barangay_id, name, color, icon, is_trash_related)
+insert into public.incident_categories (barangay_id, name, color, icon)
 select
   b.id,
   v.name,
   v.color,
-  v.icon,
-  v.is_trash_related
+  v.icon
 from public.barangays b
 cross join (values
-  ('Damaged Street Light', '#F59E0B', 'bulb-outline',          false),
-  ('Road Damage',          '#EF4444', 'construct-outline',      false),
-  ('Drainage Issue',       '#3B82F6', 'water-outline',          true),
-  ('Illegal Dumping',      '#10B981', 'trash-outline',          true),
-  ('Flooding',             '#6366F1', 'thunderstorm-outline',   false)
-) as v(name, color, icon, is_trash_related)
+  ('Damaged Street Light', '#F59E0B', 'bulb-outline'),
+  ('Road Damage',          '#EF4444', 'construct-outline'),
+  ('Drainage Issue',       '#3B82F6', 'water-outline'),
+  ('Illegal Dumping',      '#10B981', 'trash-outline'),
+  ('Flooding',             '#6366F1', 'thunderstorm-outline')
+) as v(name, color, icon)
 on conflict (barangay_id, name) do nothing;

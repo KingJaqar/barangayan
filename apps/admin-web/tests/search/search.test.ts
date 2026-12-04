@@ -104,7 +104,7 @@ describe('admin search contracts', () => {
   it('scopes every read, bounds payloads, and emits only allowlisted previews', async () => {
     const f = fixture();
     const result = await search.runSearch(f.db, 'tenant-a', 'Search', 'all', 1);
-    expect(result.groups).toHaveLength(15); expect(result.total).toBe(15);
+    expect(result.groups).toHaveLength(13); expect(result.total).toBe(13);
     for (const { url } of f.calls) {
       expect(url.searchParams.get(url.pathname.includes('admin_') ? 'tenant_id' : 'barangay_id')).toBe('eq.tenant-a');
       if (!url.pathname.includes('admin_')) expect(url.searchParams.get('deleted_at')).toBe('is.null');
@@ -128,10 +128,10 @@ describe('admin search contracts', () => {
   it('reports partial failures explicitly and rejects total failures', async () => {
     const partial = fixture({ failed: ['admin_residents_browse'] });
     const result = await search.runSearch(partial.db, 'tenant-a', 'Search', 'all', 1);
-    expect(result.groups[0].unavailable).toBe(true); expect(result.total).toBe(14);
+    expect(result.groups[0].unavailable).toBe(true); expect(result.total).toBe(12);
     const all = fixture({ failed: ['admin_residents_browse', 'admin_requests_browse', 'admin_incidents_browse', 'admin_transactions_browse',
       'admin_health_browse', 'admin_applicants_browse', 'admin_households_browse', 'admin_staff_browse', 'announcements', 'document_types',
-      'emergency_information', 'evacuation_centers', 'faq_articles', 'waste_zones', 'waste_collection_schedules'] });
+      'emergency_information', 'evacuation_centers', 'faq_articles'] });
     await expect(search.runSearch(all.db, 'tenant-a', 'Search', 'all', 1)).rejects.toThrow('temporarily unavailable');
   });
   it('clamps deep pages to the last page and counts other filters without reading rows', async () => {

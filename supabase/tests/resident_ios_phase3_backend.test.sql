@@ -6,7 +6,16 @@
 -- ownership, legacy evacuation check-in denial, direct request-insert bypass, resident-callable
 -- surface (anon and administrator-only operations) and deleted/inactive principals.
 begin;
-select plan(86);
+select plan(88);
+
+select is(to_regclass('public.waste_zones'), null::regclass, 'Waste zones table is retired');
+select is(to_regclass('public.waste_collection_schedules'), null::regclass, 'Waste schedules table is retired');
+select is(to_regprocedure('public.recompute_waste_zone_scores()'), null::regprocedure, 'Waste scoring function is retired');
+select is((select count(*) from information_schema.columns
+  where table_schema = 'public'
+    and ((table_name = 'incidents' and column_name = 'zone_id')
+      or (table_name = 'incident_categories' and column_name = 'is_trash_related'))),
+  0::bigint, 'Incident tables have no waste-specific fields');
 
 -- ===== Fixtures (run as the connecting owner role) =====
 insert into public.barangays (id, name) values
@@ -43,9 +52,6 @@ insert into public.service_requests (id, barangay_id, resident_id, document_type
 insert into public.incident_categories (id, barangay_id, name) values
   ('e3000000-0000-0000-0000-0000000000a1', 'a3000000-0000-0000-0000-000000000001', 'P3 Category A'),
   ('e3000000-0000-0000-0000-0000000000b1', 'a3000000-0000-0000-0000-000000000002', 'P3 Category B');
-insert into public.waste_zones (id, barangay_id, name) values
-  ('e3000000-0000-0000-0000-0000000000a2', 'a3000000-0000-0000-0000-000000000001', 'P3 Zone A'),
-  ('e3000000-0000-0000-0000-0000000000b2', 'a3000000-0000-0000-0000-000000000002', 'P3 Zone B');
 
 insert into public.announcements (id, barangay_id, title, body, category) values
   ('f3000000-0000-0000-0000-0000000000a1', 'a3000000-0000-0000-0000-000000000001', 'P3 Announcement A', 'Body', 'general'),
@@ -82,9 +88,9 @@ set local role authenticated;
 set local request.jwt.claims = '{"sub":"b3000000-0000-0000-0000-00000000000a","role":"authenticated"}';
 set local request.jwt.claim.sub = 'b3000000-0000-0000-0000-00000000000a';
 
-select lives_ok($$ insert into public.incidents (id, barangay_id, reporter_id, category_id, zone_id, title, description, location, photo_urls)
+select lives_ok($$ insert into public.incidents (id, barangay_id, reporter_id, category_id, title, description, location, photo_urls)
   values ('a3300000-0000-0000-0000-0000000000a1', 'a3000000-0000-0000-0000-000000000001', 'b3000000-0000-0000-0000-00000000000a',
-  'e3000000-0000-0000-0000-0000000000a1', 'e3000000-0000-0000-0000-0000000000a2', 'P3 own incident', 'Detail', '{"lat":14.6,"lng":121.1}',
+  'e3000000-0000-0000-0000-0000000000a1', 'P3 own incident', 'Detail', '{"lat":14.6,"lng":121.1}',
   array['https://x.test/storage/v1/object/public/incident-photos/b3000000-0000-0000-0000-00000000000a/one.jpg']) $$,
   'Resident can create an own-tenant incident with a client-chosen id');
 select throws_ok($$ insert into public.incidents (id, barangay_id, reporter_id, title, location)
@@ -99,9 +105,6 @@ select throws_ok($$ insert into public.incidents (barangay_id, reporter_id, titl
 select throws_ok($$ insert into public.incidents (barangay_id, reporter_id, category_id, title, location)
   values ('a3000000-0000-0000-0000-000000000001', 'b3000000-0000-0000-0000-00000000000a', 'e3000000-0000-0000-0000-0000000000b1', 'P3 foreign category', '{"lat":14.6,"lng":121.1}') $$,
   null, null, 'An incident cannot reference another barangay category');
-select throws_ok($$ insert into public.incidents (barangay_id, reporter_id, zone_id, title, location)
-  values ('a3000000-0000-0000-0000-000000000001', 'b3000000-0000-0000-0000-00000000000a', 'e3000000-0000-0000-0000-0000000000b2', 'P3 foreign zone', '{"lat":14.6,"lng":121.1}') $$,
-  null, null, 'An incident cannot reference another barangay waste zone');
 select throws_ok($$ insert into public.incidents (barangay_id, reporter_id, title, location, photo_urls)
   values ('a3000000-0000-0000-0000-000000000001', 'b3000000-0000-0000-0000-00000000000a', 'P3 foreign photo', '{"lat":14.6,"lng":121.1}',
   array['https://x.test/storage/v1/object/public/incident-photos/b3000000-0000-0000-0000-00000000000b/other.jpg']) $$,
@@ -311,7 +314,6 @@ set local request.jwt.claims = '{"role":"anon"}';
 set local request.jwt.claim.sub = '';
 select is((select pg_temp.denied($$ select public.confirm_incident('a3300000-0000-0000-0000-0000000000a1') $$)), true, 'Anonymous cannot corroborate');
 select is((select pg_temp.denied($$ select public.upsert_push_token('ExponentPushToken[anon]', 'ios') $$)), true, 'Anonymous cannot register a push token');
-select is((select pg_temp.denied($$ select public.recompute_waste_zone_scores() $$)), true, 'Anonymous cannot recompute waste-zone scores');
 select is((select count(*)::int from pg_policies where schemaname = 'public' and tablename = 'payments' and cmd = 'INSERT' and policyname like 'residents%'), 0, 'No resident insert policy exists on payments');
 select is((select has_function_privilege('anon', 'public.check_in_to_evacuation_center(uuid)', 'execute')), false, 'Anonymous cannot execute the check-in RPC');
 select is((select has_function_privilege('anon', 'public.request_own_account_deletion()', 'execute')), false, 'Anonymous cannot execute account deletion');

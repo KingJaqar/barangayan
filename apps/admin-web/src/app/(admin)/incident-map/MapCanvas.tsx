@@ -15,7 +15,7 @@ import { MapViewportControls } from './MapViewportControls';
 import { Spinner } from '@/components/loading/spinner';
 import { matchesMapQuery } from './map-search';
 import type { IncidentRow } from '../incident-reports/page';
-import type { MapIncidentMarker, MapEvacuationMarker, CategoryRow, EvacuationCenterRow } from '@barangayan/shared';
+import { evacuationPinColorSchema, type MapIncidentMarker, type MapEvacuationMarker, type CategoryRow, type EvacuationCenterRow } from '@barangayan/shared';
 
 const DEFAULT_CENTER = { lat: 14.680291, lng: 121.1187445 } as const;
 const DEFAULT_ZOOM = 16;
@@ -154,6 +154,7 @@ export function MapCanvas({
           position: { lat: pos.lat, lng: pos.lng },
           kind: 'evacuation',
           label: c.name,
+          color: evacuationPinColorSchema.safeParse(c.pin_color).data,
           capacity: c.capacity,
           currentOccupancy: c.current_occupancy,
         };
@@ -354,7 +355,7 @@ export function MapCanvas({
                   title={marker.label}
                   alt={marker.label}
                   position={[marker.position.lat, marker.position.lng]}
-                  icon={createIcon(undefined, true)}>
+                  icon={createIcon(marker.color ?? undefined, true)}>
                   <Popup autoPanPaddingTopLeft={[compactLayout ? 8 : 16, compactLayout ? 350 : 150]} autoPanPaddingBottomRight={[compactLayout ? 8 : 64, 80]}>
                     <EvacuationPopupContent marker={marker} />
                   </Popup>

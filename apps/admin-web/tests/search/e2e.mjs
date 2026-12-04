@@ -32,7 +32,7 @@ delete env.SUPABASE_SERVICE_ROLE_KEY;
 const base = 'http://127.0.0.1:4199';
 const nextBin = require.resolve('next/dist/bin/next');
 const tenants = [randomUUID(), randomUUID()];
-const ids = Object.fromEntries(['announcement', 'archived', 'foreign', 'help', 'emergency', 'center', 'zone', 'schedule', 'punctuation', 'foreignResident', 'rankExact', 'rankPrefix', 'rankBody'].map(name => [name, randomUUID()]));
+const ids = Object.fromEntries(['announcement', 'archived', 'foreign', 'help', 'emergency', 'center', 'punctuation', 'foreignResident', 'rankExact', 'rankPrefix', 'rankBody'].map(name => [name, randomUUID()]));
 const extraResidents = Array.from({ length: 12 }, () => randomUUID());
 const loadResidents = Array.from({ length: 500 }, () => randomUUID());
 const accounts = [];
@@ -91,9 +91,6 @@ try {
     insert into public.faq_articles(id,barangay_id,question,answer,is_active) values ('${ids.help}','${tenants[0]}','Searchprobe help question','Full useful answer',false);
     insert into public.emergency_information(id,barangay_id,category,title,body) values ('${ids.emergency}','${tenants[0]}','guidelines','Searchprobe emergency guide','Emergency steps');
     insert into public.evacuation_centers(id,barangay_id,name,address,position) values ('${ids.center}','${tenants[0]}','Searchprobe evacuation center','Fixture street','{"lat":14.7,"lng":121.1}');
-    insert into public.waste_zones(id,barangay_id,name,description) values ('${ids.zone}','${tenants[0]}','Searchprobe waste zone','Collection zone');
-    insert into public.waste_collection_schedules(id,barangay_id,zone_id,waste_type,day_of_week,start_time,end_time,notes) values
-      ('${ids.schedule}','${tenants[0]}','${ids.zone}','biodegradable',1,'08:00','10:00','Searchprobe collection schedule');
     commit;`);
   if (process.env.ADMIN_SEARCH_REUSE_BUILD !== '1') {
     console.log('Building Admin Web against local Supabase.');
@@ -142,10 +139,10 @@ try {
   await navbar.press('Enter');
   await page.waitForURL('**/search?q=Searchprobe'); await ready();
   const data = await api({ q: 'Searchprobe' });
-  assert.equal(data.groups.length, 15); assert.ok(data.groups.every(group => !group.unavailable && group.total > 0));
+  assert.equal(data.groups.length, 13); assert.ok(data.groups.every(group => !group.unavailable && group.total > 0));
   assert.ok(!JSON.stringify(data).includes(ids.foreign)); assert.ok(!JSON.stringify(data).includes(ids.archived));
   assert.ok(!JSON.stringify(data).includes(ids.foreignResident));
-  check('Keyboard submission, grouped real-data results across all 15 categories, tenant and archive boundaries');
+  check('Keyboard submission, grouped real-data results across all 13 categories, tenant and archive boundaries');
   const ranked = await api({ q: 'Qualityprobe', mode: 'suggestions' });
   assert.equal(ranked.countsExact, false);
   assert.deepEqual(ranked.groups.find(group => group.category === 'announcements').hits.map(hit => hit.id), [ids.rankExact, ids.rankPrefix]);
@@ -172,7 +169,7 @@ try {
     if (group.category === 'requests') await page.getByText(`Ref #${hit.title}`, { exact: true }).waitFor();
     else { await page.getByRole('heading', { level: 1, name: hit.title, exact: true }).waitFor(); await page.getByRole('link', { name: /Open .* workspace/ }).waitFor(); }
   }
-  check('All 15 result categories navigate to corresponding record content');
+  check('All 13 result categories navigate to corresponding record content');
   await page.goto(base + '/search/announcements/' + ids.announcement + '?q=Searchprobe');
   await page.getByText('Actual searchable preview for the admin.', { exact: true }).waitFor();
   await page.getByRole('link', { name: 'Back to search results' }).click(); await ready();
@@ -337,8 +334,6 @@ try {
       delete from public.announcements where barangay_id in (${scope});
       delete from public.faq_articles where barangay_id in (${scope});
       delete from public.emergency_information where barangay_id in (${scope});
-      delete from public.waste_collection_schedules where barangay_id in (${scope});
-      delete from public.waste_zones where barangay_id in (${scope});
       delete from public.evacuation_centers where barangay_id in (${scope});
       delete from public.document_types where barangay_id in (${scope});
       delete from public.profiles where barangay_id in (${scope});

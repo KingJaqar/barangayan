@@ -1,10 +1,10 @@
-import { Users, FileText, TriangleAlert, CreditCard, Heart, UserRound, Megaphone, BookOpen, MapPin, HelpCircle, Trash2, Calendar, ArrowUpRight } from 'lucide-react';
+import { Users, FileText, TriangleAlert, CreditCard, Heart, UserRound, Megaphone, BookOpen, MapPin, HelpCircle, ArrowUpRight } from 'lucide-react';
 import type { SearchCategory, SearchHit } from '@/lib/search/model';
 import styles from './search.module.css';
 
 const ICONS = { residents: Users, requests: FileText, incidents: TriangleAlert, transactions: CreditCard,
   health: Heart, applicants: UserRound, households: Users, staff: UserRound, announcements: Megaphone,
-  services: FileText, emergency: BookOpen, centers: MapPin, faq: HelpCircle, zones: Trash2, schedules: Calendar };
+  services: FileText, emergency: BookOpen, centers: MapPin, faq: HelpCircle };
 export function CategoryIcon({ category }: { category: SearchCategory }) {
   const Icon = ICONS[category];
   return <span className={styles.icon}><Icon size={20} aria-hidden="true" /></span>;

@@ -13,6 +13,7 @@ import { logAdminAction } from '@/actions/admin-audit-actions';
 import { beginAttempt, notify as toast } from '@/lib/notify';
 import { createSupabaseBrowserClient } from '@/lib/supabase/client';
 import { LoadingButtonContent } from '@/components/loading/loading-button-content';
+import { EvacuationPinColorField } from './evacuation-pin-color-field';
 
 const inputClass =
   'w-full rounded-lg border border-zinc-300 px-3 py-1.5 text-sm outline-none focus:border-[var(--accent)] dark:border-zinc-700 dark:bg-zinc-800';
@@ -31,6 +32,7 @@ export function EvacuationCenterForm({ barangayId }: { barangayId: string }) {
   const [contactNumber, setContactNumber] = useState('');
   const [facilities, setFacilities] = useState<EvacuationCenterFacility[]>([]);
   const [verified, setVerified] = useState(false);
+  const [pinColor, setPinColor] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -60,6 +62,7 @@ export function EvacuationCenterForm({ barangayId }: { barangayId: string }) {
         contact_number: contactNumber || undefined,
         facilities,
         verified,
+        pin_color: pinColor,
       });
 
       if (!result.success) {
@@ -83,6 +86,7 @@ export function EvacuationCenterForm({ barangayId }: { barangayId: string }) {
           contact_number: result.data.contact_number || null,
           facilities: result.data.facilities,
           verified: result.data.verified,
+          pin_color: result.data.pin_color,
         })
         .select('id')
         .single();
@@ -106,6 +110,7 @@ export function EvacuationCenterForm({ barangayId }: { barangayId: string }) {
           capacity: result.data.capacity,
           contact_number: result.data.contact_number || null,
           facilities: result.data.facilities,
+          pin_color: result.data.pin_color ?? null,
         },
       }).catch(() => {});
 
@@ -119,6 +124,7 @@ export function EvacuationCenterForm({ barangayId }: { barangayId: string }) {
       setContactNumber('');
       setFacilities([]);
       setVerified(false);
+      setPinColor(null);
       toast.success(`Evacuation center created.`, { id: toastAttempt });
       router.refresh();
 
@@ -177,6 +183,8 @@ export function EvacuationCenterForm({ barangayId }: { barangayId: string }) {
           required
         />
       </label>
+
+      <EvacuationPinColorField value={pinColor} onChange={setPinColor} />
 
       <div className={styles.groupHeading}><h3>Capacity & occupancy</h3></div>
 

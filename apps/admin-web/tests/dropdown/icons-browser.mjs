@@ -34,10 +34,9 @@ try {
     ['announcements', { General: 'info', Emergency: 'triangle-alert', Health: 'heart', Events: 'calendar-days' }],
     ['faq', { General: 'circle-question-mark', Services: 'file-text', Emergency: 'triangle-alert', Health: 'heart', Billing: 'receipt-text', Account: 'user-round' }],
     ['hub', { Guidelines: 'book-open', Hotlines: 'phone' }],
-    ['waste', { Biodegradable: 'leaf', Recyclable: 'recycle', Residual: 'trash-2', 'Special Waste': 'triangle-alert', 'Bulk Waste': 'package' }],
   ]) {
     await page.goto(`${forms.url}/icons?form=${form}`);
-    const control = page.getByRole('combobox', { name: form === 'waste' ? 'Waste Type' : 'Category', exact: true });
+    const control = page.getByRole('combobox', { name: 'Category', exact: true });
     await options(control, expected);
     report.checks.push(`Actual ${form} form: every fixed option has its corresponding semantic icon`);
   }

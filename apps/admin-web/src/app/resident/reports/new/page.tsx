@@ -5,10 +5,7 @@ import { NewReportForm } from './new-report-form';
 export default async function NewReportPage() {
   const supabase = await createSupabaseServerClient();
 
-  const [{ data: categories }, { data: zones }] = await Promise.all([
-    supabase.from('incident_categories').select('id, name, color, is_trash_related').order('name'),
-    supabase.from('waste_zones').select('id, name').eq('is_active', true).order('sort_order'),
-  ]);
+  const { data: categories } = await supabase.from('incident_categories').select('id, name, color').order('name');
 
   return (
     <div className="mx-auto max-w-2xl">
@@ -17,7 +14,7 @@ export default async function NewReportPage() {
         <p className="text-sm text-zinc-500">Flag a hazard, dispute, or concern for the barangay to review.</p>
       </div>
 
-      <NewReportForm categories={categories ?? []} zones={zones ?? []} />
+      <NewReportForm categories={categories ?? []} />
     </div>
   );
 }

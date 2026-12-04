@@ -16,6 +16,7 @@ import {
 } from '@/lib/push-registration';
 import type { PushTap } from '@/lib/notification-tap';
 import { supabase } from '@/lib/supabase';
+import { walkingPilot } from '@/lib/walking-pilot';
 
 // Remote push notifications were removed from Expo Go on Android in SDK 53 — merely
 // *importing* expo-notifications there throws (its module-level auto-registration code
@@ -34,7 +35,7 @@ let handlerConfigured = false;
 let channelReady: Promise<unknown> | null = null;
 
 function getNotifications(): typeof NotificationsType | null {
-  if (isExpoGo) return null;
+  if (isExpoGo || walkingPilot) return null;
   if (!notificationsModule) {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     notificationsModule = require('expo-notifications') as typeof NotificationsType;

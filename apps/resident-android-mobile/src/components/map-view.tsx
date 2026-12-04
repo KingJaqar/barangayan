@@ -14,7 +14,8 @@
  *     is rendered instead.
  */
 
-import type { LatLng, MapBridgeInboundMessage, MapLngLat, MapMarker } from '@barangayan/shared';
+import type { LatLng, MapBridgeInboundMessage, MapLngLat, MapMarker, MapRouteSet } from '@barangayan/shared';
+import type { MapLocationIdentity } from '@barangayan/shared/src/types/map-bridge';
 import { isPointInPolygon } from '@barangayan/shared';
 import type { FeatureCollection, Geometry, MultiPolygon, Polygon } from 'geojson';
 import { useIsFocused } from 'expo-router';
@@ -23,6 +24,7 @@ import type { ViewStyle } from 'react-native';
 import { Platform, StyleSheet, Text, View } from 'react-native';
 import type NativeWebView from 'react-native-webview';
 import { useAppForeground } from '@/hooks/use-app-foreground';
+import { walkingPilot } from '@/lib/walking-pilot';
 import { MAP_RELEASE_GRACE_MS, MapRendererRecovery, mapRetained } from '@/lib/map-renderer-recovery';
 import { mountDiagnosticOwner, navigationDiagnosticsAvailable, recordNavigationDiagnostic } from '@/lib/navigation-diagnostics';
 
@@ -31,7 +33,8 @@ import { isMapPosition, readMapMessage, type LocalMapInboundMessage, type MapPre
 
 export interface MapViewHandle {
   fitAll: () => void;
-  fitBoundary: () => void;
+  fitBoundary: (padding?: MapPresentation['padding']) => void;
+  fitLocations: (points: LatLng[], padding: { top: number; bottom: number }) => void;
   flyTo: (position: FocusPosition) => void;
   zoomIn: () => void;
   zoomOut: () => void;
@@ -77,6 +80,10 @@ const LEAFLET_HTML = `
   <!-- Leaflet ${LEAFLET_LICENSE} -->
   <style>${LEAFLET_CSS}</style>
   <style>
+    .route-rank { color: white; border: 2px solid white; border-radius: 14px; font: 700 13px/18px var(--rank-font, sans-serif); padding: 1px 6px; }
+    .route-rank:before { display: none; }
+    .map-device { position: relative; display: grid; place-items: center; width: 100%; height: 100%; border-radius: 50%; border: 2px solid white; overflow: hidden; color: white; background: #0F6E5B; font: 700 15px sans-serif; }
+    .map-device-photo { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
     * { box-sizing: border-box; margin: 0; padding: 0; }
     html, body, #map { width: 100%; height: 100%; }
     /* Push the zoom (+/-) control down so it clears the floating search bar
@@ -98,19 +105,59 @@ const LEAFLET_HTML = `
     var markerLayer = L.layerGroup();
     var boundaryLayer = L.layerGroup();
     var routeLayer = L.layerGroup();
+    var rankedBounds = null;
+    var focusedBounds = null;
+    var selectionFitSuppressed = false;
+    var animateCenterFit = false;
+    var animateRouteFit = false;
+    var selectionFlight = false;
+    var selectionFitQueued = false;
+    var fitFrame = null;
+    function scheduleSelectionFit() {
+      if (selectionFitSuppressed || (!rankedBounds && !focusedBounds) || fitFrame !== null) return;
+      if (selectionFlight) { selectionFitQueued = true; return; }
+      // Android can lay out the selected center card after DRAW_ROUTE_SET. Fit against
+      // the WebView's current viewport, after its pending resize work.
+      fitFrame = window.requestAnimationFrame(function () {
+        fitFrame = null;
+        var bounds = rankedBounds || focusedBounds;
+        var container = map.getContainer();
+        if (selectionFitSuppressed || !bounds || !container.clientWidth || !container.clientHeight) return;
+        map.invalidateSize({ pan: false });
+        zoomTarget = null;
+        // fitBounds delegates to setView, which cancels an in-flight flyTo. Calling
+        // stop() first can start a second zoom by snapping a fractional flight zoom.
+        fitCenterSelection(bounds, !!rankedBounds);
+      });
+    }
+
+    function fitCenterSelection(bounds, route, padding) {
+      var animate = (route ? animateRouteFit : animateCenterFit) && presentation && !presentation.reducedMotion;
+      animateCenterFit = false;
+      if (route) animateRouteFit = false;
+      if (animate && !selectionFlight) {
+        selectionFlight = true;
+        map.once('moveend', function () {
+          selectionFlight = false;
+          if (selectionFitQueued) {
+            selectionFitQueued = false;
+            scheduleSelectionFit();
+          }
+        });
+      }
+      fitPresentationBounds(bounds, animate, route ? 18 : 17, padding);
+    }
     var pickerLayer = L.layerGroup();
     var userLayer = L.layerGroup();
     var basemapLayer = L.layerGroup();
-    var roadMarksLayer = L.layerGroup();
+    var roadClosuresLayer = L.layerGroup();
     var tileLayer = null;
     // Off until React Native sends SET_TILES after MAP_READY, so a map that must stay offline
     // never requests a tile while loading.
     var tilesEnabled = false;
-    // SET_TAP_MODE: report plain taps as MAP_TAPPED (marking a blocked segment).
-    var tapEnabled = false;
-    // Created on load: the pack basemap draws in its own pane below routes, marks and markers.
+    // Created on load: the pack basemap draws in its own pane below routes, closures and markers.
     var basemapRenderer = null;
-    var marksRenderer = null;
+    var closuresRenderer = null;
     // The draggable pin placed by SET_PICKER / a picker-mode tap — Incident Reports'
     // "pin your location" flow (location-picker-modal.tsx). Null when no pin is shown.
     var pickerMarker = null;
@@ -134,24 +181,25 @@ const LEAFLET_HTML = `
       }
     }
 
-    function colorForKind(kind) {
+    function colorForKind(kind, markerColor) {
+      if (typeof markerColor === 'string' && /^#[0-9a-f]{6}$/i.test(markerColor)) return markerColor;
       var color = kindColors[kind];
       return typeof color === 'string' && /^#[0-9a-f]{6}$/i.test(color)
         ? color : (kind === 'evacuation' ? '#10B981' : '#0F6E5B');
     }
 
-    function presentationIcon(kind, selected) {
-      if (!presentation) return kind === 'user-location' ? makePersonIcon() : makeIcon(colorForKind(kind));
+    function presentationIcon(kind, selected, markerColor) {
+      if (!presentation) return kind === 'user-location' ? makePersonIcon() : makeIcon(colorForKind(kind, markerColor));
       var width = selected ? 40 : 30;
       var height = Math.round(width * 1.3);
       return L.divIcon({ className: 'map-pin', iconSize: [width, height], iconAnchor: [width / 2, height],
-        html: '<svg width="' + width + '" height="' + height + '" viewBox="0 0 30 39" xmlns="http://www.w3.org/2000/svg"><path d="M15 1C7.3 1 1 7.2 1 14.8 1 25.4 15 38 15 38s14-12.6 14-23.2C29 7.2 22.7 1 15 1z" fill="' + colorForKind(kind) + '" stroke="#FFFFFF" stroke-width="2"/><circle cx="15" cy="14.5" r="5.5" fill="#FFFFFF"/></svg>' });
+        html: '<svg width="' + width + '" height="' + height + '" viewBox="0 0 30 39" xmlns="http://www.w3.org/2000/svg"><path d="M15 1C7.3 1 1 7.2 1 14.8 1 25.4 15 38 15 38s14-12.6 14-23.2C29 7.2 22.7 1 15 1z" fill="' + colorForKind(kind, markerColor) + '" stroke="#FFFFFF" stroke-width="2"/><circle cx="15" cy="14.5" r="5.5" fill="#FFFFFF"/></svg>' });
     }
 
     function updateMarkerPresentation() {
       markerEntries.forEach(function (entry) {
         var selected = !!presentation && presentation.selectedMarkerId === entry.id;
-        entry.marker.setIcon(presentationIcon(entry.kind, selected));
+        entry.marker.setIcon(presentationIcon(entry.kind, selected, entry.color));
         entry.marker.setZIndexOffset(selected ? 1000 : 0);
       });
     }
@@ -163,25 +211,48 @@ const LEAFLET_HTML = `
       var point = [loc.position.lat, loc.position.lng];
       if (typeof loc.accuracyMeters === 'number' && loc.accuracyMeters > 0) {
         userLayer.addLayer(L.circle(point, { radius: loc.accuracyMeters,
-          color: loc.pending ? '#B45309' : '#2563EB', weight: 1, fillOpacity: 0.12,
+          color: loc.pending ? '#B45309' : loc.identity ? loc.identity.ringColor : '#2563EB', weight: 1, fillOpacity: 0.12,
           dashArray: loc.pending ? '4 4' : null, interactive: false }));
       }
       if (presentation) {
-        userLayer.addLayer(L.circleMarker(point, { radius: 18, stroke: false, fillColor: '#2F66CC', fillOpacity: 0.18, interactive: false }));
-        userLayer.addLayer(L.circleMarker(point, { radius: 8, color: '#FFFFFF', weight: 3, fillColor: '#2F66CC', fillOpacity: 1, interactive: false }));
+        var identity = loc.identity;
+        if (!identity) {
+          userLayer.addLayer(L.circleMarker(point, { pane: 'deviceLocation', radius: 10, color: '#FFFFFF',
+            weight: 3, fillColor: '#2563EB', fillOpacity: 1, interactive: false }));
+          return;
+        }
+        var badge = document.createElement('div');
+        badge.className = 'map-device';
+        badge.setAttribute('role', 'img');
+        badge.setAttribute('aria-label', loc.pending ? 'Approximate device location' : 'Your device location');
+        badge.textContent = identity.initial;
+        badge.style.borderColor = identity.ringColor;
+        if (typeof identity.photoUrl === 'string' && identity.photoUrl.startsWith('https://')) {
+          var photo = document.createElement('img');
+          photo.className = 'map-device-photo';
+          photo.alt = '';
+          photo.referrerPolicy = 'no-referrer';
+          photo.onerror = function () { photo.remove(); };
+          photo.src = identity.photoUrl;
+          badge.appendChild(photo);
+        }
+        userLayer.addLayer(L.marker(point, { pane: 'deviceLocation', interactive: false, keyboard: false,
+          icon: L.divIcon({ html: badge, className: '', iconSize: [34, 34], iconAnchor: [17, 17] }) }));
       } else {
         userLayer.addLayer(L.marker(point, { icon: makePersonIcon(), opacity: loc.pending ? 0.6 : 1, interactive: false }));
       }
     }
 
-    function fitPresentationBounds(bounds, fly) {
-      var top = presentation ? Math.max(0, presentation.padding.top) : 0;
-      var bottom = presentation ? Math.max(0, presentation.padding.bottom) : 0;
+    function fitPresentationBounds(bounds, fly, maxZoom, padding) {
+      var clearance = padding || (presentation && presentation.padding);
+      var top = clearance ? Math.max(0, clearance.top) : 0;
+      var bottom = clearance ? Math.max(0, clearance.bottom) : 0;
       var room = Math.max(0, map.getSize().y - 120);
       if (top + bottom > room) { var scale = room / (top + bottom); top *= scale; bottom *= scale; }
-      var options = { paddingTopLeft: [30, top], paddingBottomRight: [30, bottom],
-        animate: !presentation || !presentation.reducedMotion, duration: 0.5 };
-      map.stop();
+      var options = { paddingTopLeft: [30, top], paddingBottomRight: [30, bottom], maxZoom: maxZoom,
+        animate: (fly || maxZoom === undefined) && (!presentation || !presentation.reducedMotion),
+        duration: maxZoom === undefined ? 0.5 : 0.28 };
+      if (fly && maxZoom === undefined) map.stop();
       if (fly && options.animate) map.flyToBounds(bounds, options);
       else map.fitBounds(bounds, options);
     }
@@ -267,6 +338,12 @@ const LEAFLET_HTML = `
         attributionControl: true,
       }).setView([${DEFAULT_CENTER.lat}, ${DEFAULT_CENTER.lng}], ${DEFAULT_ZOOM}); // default: Barangay Ampid I
       // OpenStreetMap data (tiles and routing packs) is ODbL: attribution must stay visible.
+      if (typeof ResizeObserver === 'function') {
+        // The map element can resize independently of the WebView window event.
+        new ResizeObserver(scheduleSelectionFit).observe(map.getContainer());
+      } else {
+        map.on('resize', scheduleSelectionFit);
+      }
       map.attributionControl.setPrefix(false);
       map.attributionControl.addAttribution('© OpenStreetMap contributors');
 
@@ -276,11 +353,12 @@ const LEAFLET_HTML = `
       if (tilesEnabled) tileLayer.addTo(map);
 
       map.createPane('packBasemap');
+      map.createPane('deviceLocation').style.zIndex = '660';
       map.getPane('packBasemap').style.zIndex = 350;
       basemapRenderer = L.canvas({ pane: 'packBasemap', padding: 0.5 });
-      marksRenderer = L.canvas({ padding: 0.5 });
+      closuresRenderer = L.canvas({ padding: 0.5 });
       basemapLayer.addTo(map);
-      roadMarksLayer.addTo(map);
+      roadClosuresLayer.addTo(map);
       markerLayer.addTo(map);
       boundaryLayer.addTo(map);
       routeLayer.addTo(map);
@@ -294,14 +372,10 @@ const LEAFLET_HTML = `
         var c = map.getCenter();
         postToRN({ type: 'MAP_MOVED', payload: { center: { lat: c.lat, lng: c.lng }, zoom: map.getZoom() } });
       });
-      map.on('dragstart', function () { zoomTarget = null; });
+      map.on('dragstart', function () { zoomTarget = null; selectionFitSuppressed = true; });
 
       // Picker mode: a plain tap places/moves the pin (SET_PICKER payload.enabled).
       map.on('click', function (e) {
-        if (tapEnabled) {
-          postToRN({ type: 'MAP_TAPPED', payload: { lat: e.latlng.lat, lng: e.latlng.lng } });
-          return;
-        }
         if (pickerEnabled) { placePickerMarker(e.latlng, true); return; }
         if (presentation) postToRN({ type: 'BACKGROUND_TAPPED' });
       });
@@ -326,10 +400,16 @@ const LEAFLET_HTML = `
 
       switch (msg.type) {
         case 'SET_PRESENTATION': {
+          var previousPadding = presentation && presentation.padding;
+          var previousSelection = presentation && presentation.selectedMarkerId;
           presentation = msg.payload;
           if (!map) break;
           if (presentation) map.zoomControl.remove();
           else map.zoomControl.addTo(map);
+          if (presentation) {
+            var style = map.getContainer().style;
+            style.setProperty('--rank-font', presentation.fontFamily);
+          }
           var attribution = map.attributionControl.getContainer();
           attribution.style.marginBottom = presentation ? Math.max(0, presentation.attributionBottom) + 'px' : '';
           attribution.style.backgroundColor = presentation ? presentation.surface : '';
@@ -339,11 +419,19 @@ const LEAFLET_HTML = `
           updateMarkerPresentation();
           if (pickerMarker) pickerMarker.setIcon(makePickerIcon());
           drawUserLocation();
+          var nextSelection = presentation && presentation.selectedMarkerId;
+          if (previousSelection !== nextSelection) {
+            animateCenterFit = animateRouteFit = !!previousSelection && !!nextSelection;
+          }
+          if (!presentation || !presentation.selectedMarkerId) focusedBounds = null;
+          if (presentation && (!previousPadding || previousPadding.top !== presentation.padding.top ||
+              previousPadding.bottom !== presentation.padding.bottom)) scheduleSelectionFit();
           // Layout/theme/selection changes never fit the map or dispatch domain events.
           break;
         }
         case 'ZOOM': {
           if (map && msg.payload) {
+            selectionFitSuppressed = true;
             var nextZoom = Math.max(map.getMinZoom(), Math.min(map.getMaxZoom(), (zoomTarget === null ? map.getZoom() : zoomTarget) + msg.payload.delta));
             map.stop(); zoomTarget = nextZoom;
             if (presentation && presentation.reducedMotion) map.setZoom(nextZoom, { animate: false });
@@ -363,19 +451,23 @@ const LEAFLET_HTML = `
         case 'FIT_BOUNDARY': {
           if (!map) break;
           zoomTarget = null;
+          rankedBounds = null;
+          focusedBounds = null;
+          selectionFitSuppressed = true;
+          selectionFitQueued = false;
           var layers = boundaryLayer.getLayers();
-          if (layers.length) fitPresentationBounds(L.featureGroup(layers).getBounds(), true);
+          if (layers.length) fitPresentationBounds(L.featureGroup(layers).getBounds(), true, undefined, msg.payload);
           else map.setView([${DEFAULT_CENTER.lat}, ${DEFAULT_CENTER.lng}], ${DEFAULT_ZOOM}, { animate: !presentation || !presentation.reducedMotion });
           break;
         }
         case 'SET_CENTER': {
-          if (map && msg.payload) {
+          if (map && msg.payload && !rankedBounds) {
             map.setView([msg.payload.lat, msg.payload.lng], map.getZoom());
           }
           break;
         }
         case 'SET_VIEW': {
-          if (map && msg.payload) {
+          if (map && msg.payload && !rankedBounds) {
             map.setView([msg.payload.lat, msg.payload.lng], msg.payload.zoom, { animate: !presentation || !presentation.reducedMotion });
           }
           break;
@@ -393,7 +485,7 @@ const LEAFLET_HTML = `
             if (!m || !m.position || !Number.isFinite(m.position.lat) || Math.abs(m.position.lat) > 90
               || !Number.isFinite(m.position.lng) || Math.abs(m.position.lng) > 180) return;
             var selected = !!presentation && presentation.selectedMarkerId === m.id;
-            var icon = presentationIcon(m.kind, selected);
+            var icon = presentationIcon(m.kind, selected, m.color);
             var marker = L.marker(
               [m.position.lat, m.position.lng],
               { icon: icon, bubblingMouseEvents: false, title: m.label || '', zIndexOffset: selected ? 1000 : 0 }
@@ -409,12 +501,12 @@ const LEAFLET_HTML = `
               postToRN({ type: 'MARKER_TAPPED', payload: { markerId: m.id } });
             });
             markerLayer.addLayer(marker);
-            markerEntries.push({ marker: marker, id: m.id, kind: m.kind });
+            markerEntries.push({ marker: marker, id: m.id, kind: m.kind, color: m.color });
           });
 
           // Fit the map to the new markers — unless a boundary is set, in which case
           // the boundary stays the fixed focus and markers must not shift the view.
-          if (!hasBoundary && markerEntries.length > 0 && (!presentation || !presentationFitted)) {
+          if (!rankedBounds && !hasBoundary && markerEntries.length > 0 && (!presentation || !presentationFitted)) {
             var group = L.featureGroup(markerLayer.getLayers());
             if (presentation) { fitPresentationBounds(group.getBounds().pad(0.2), false); presentationFitted = true; }
             else map.fitBounds(group.getBounds().pad(0.2));
@@ -439,8 +531,10 @@ const LEAFLET_HTML = `
             });
             boundaryLayer.addLayer(boundaryFeature);
             hasBoundary = true;
-            if (presentation) fitPresentationBounds(boundaryFeature.getBounds().pad(0.1), false);
-            else map.fitBounds(boundaryFeature.getBounds().pad(0.1));
+            if (!rankedBounds) {
+              if (presentation) fitPresentationBounds(boundaryFeature.getBounds().pad(0.1), false);
+              else map.fitBounds(boundaryFeature.getBounds().pad(0.1));
+            }
           } else {
             hasBoundary = false;
           }
@@ -458,19 +552,63 @@ const LEAFLET_HTML = `
           }
           break;
         }
-        case 'DRAW_ROUTE': {
-          if (!map || !msg.payload || !Array.isArray(msg.payload.points) || msg.payload.points.length < 2) break;
+        case 'DRAW_ROUTE':
+        case 'DRAW_ROUTE_SET': {
+          if (!map || !msg.payload) break;
+          var ranked = msg.type === 'DRAW_ROUTE_SET';
+          var routes = ranked ? msg.payload.routes : [msg.payload.points];
+          if (!Array.isArray(routes) || !routes.length || routes.length > 3 ||
+              routes.some(function (points) {
+                return !Array.isArray(points) || points.length < (ranked ? 1 : 2) ||
+                  points.some(function (point) {
+                    return !point || !Number.isFinite(point.lat) || Math.abs(point.lat) > 90 ||
+                      !Number.isFinite(point.lng) || Math.abs(point.lng) > 180;
+                  });
+              })) break;
 
           routeLayer.clearLayers();
-          var latLngs = msg.payload.points.map(function (p) { return [p.lat, p.lng]; });
-          var line = L.polyline(latLngs, {
-            color: '#0F6E5B',
-            weight: 5,
-            opacity: 0.85,
-            lineCap: 'round',
-            lineJoin: 'round',
-          });
-          routeLayer.addLayer(line);
+          var routeBounds = L.latLngBounds([]);
+          for (var rank = routes.length - 1; rank >= 0; rank--) {
+            var latLngs = routes[rank].map(function (p) { return [p.lat, p.lng]; });
+            var routeColor = ranked ? (rank > 0 && msg.payload.alternateColors && msg.payload.alternateColors[rank - 1]) || msg.payload.color : '#0F6E5B';
+            var routeWeight = rank === 0 ? 6 : 4;
+            if (ranked) L.polyline(latLngs, { color: '#FFFFFF', weight: routeWeight + 3, opacity: 0.85, interactive: false }).addTo(routeLayer);
+            var line = L.polyline(latLngs, {
+              color: routeColor,
+              weight: ranked ? routeWeight : 5, opacity: ranked ? 0.95 : 0.85,
+              dashArray: rank === 1 ? '10 6' : rank === 2 ? '2 6' : undefined,
+              lineCap: 'round', lineJoin: 'round', interactive: false,
+            }).addTo(routeLayer);
+            routeBounds.extend(line.getBounds());
+            if (ranked) {
+              var unique = routes[rank].slice(1, -1).find(function (point) {
+                return !routes.some(function (other, i) {
+                  return i !== rank && other.some(function (p) { return p.lat === point.lat && p.lng === point.lng; });
+                });
+              });
+              var fraction = (latLngs.length - 1) * (rank + 1) / (routes.length + 1);
+              var start = routes[rank][Math.floor(fraction)];
+              var end = routes[rank][Math.ceil(fraction)];
+              var part = fraction - Math.floor(fraction);
+              var label = unique || { lat: start.lat + (end.lat - start.lat) * part, lng: start.lng + (end.lng - start.lng) * part };
+              var tooltip = L.tooltip({ permanent: true, direction: ['top', 'right', 'left'][rank], interactive: false, className: 'route-rank' })
+                .setLatLng([label.lat, label.lng]).setContent(String(rank + 1)).addTo(routeLayer);
+              if (tooltip.getElement()) tooltip.getElement().style.backgroundColor = routeColor;
+            }
+          }
+          if (ranked && Array.isArray(msg.payload.focus)) {
+            msg.payload.focus.forEach(function (point) {
+              if (point && Number.isFinite(point.lat) && Math.abs(point.lat) <= 90 &&
+                  Number.isFinite(point.lng) && Math.abs(point.lng) <= 180) routeBounds.extend([point.lat, point.lng]);
+            });
+          }
+          rankedBounds = ranked ? routeBounds : null;
+          if (rankedBounds) {
+            focusedBounds = null;
+            selectionFitSuppressed = false;
+            scheduleSelectionFit();
+            break;
+          }
           // Frame the route in the part of the map not covered by floating controls; if they
           // leave less than 120 px, shrink both paddings so the route stays visible.
           var pad = msg.payload.padding;
@@ -482,15 +620,31 @@ const LEAFLET_HTML = `
             top = top * scale;
             bottom = bottom * scale;
           }
-          map.fitBounds(line.getBounds(), {
+          map.fitBounds(routeBounds, {
             paddingTopLeft: [24, top + 24],
             paddingBottomRight: [24, bottom + 24],
             maxZoom: 18,
           });
           break;
         }
-        case 'CLEAR_ROUTE': {
+        case 'CLEAR_ROUTE':
+        case 'CLEAR_ROUTE_SET': {
+          rankedBounds = null;
           routeLayer.clearLayers();
+          break;
+        }
+        case 'FIT_LOCATIONS': {
+          if (!map || !msg.payload || !Array.isArray(msg.payload.points)) break;
+          if (msg.payload.points.some(function (point) {
+            return !point || !Number.isFinite(point.lat) || Math.abs(point.lat) > 90 ||
+              !Number.isFinite(point.lng) || Math.abs(point.lng) > 180;
+          })) break;
+          var locations = L.latLngBounds(msg.payload.points.map(function (point) { return [point.lat, point.lng]; }));
+          if (locations.isValid()) {
+            focusedBounds = locations;
+            selectionFitSuppressed = false;
+            fitCenterSelection(locations, false, msg.payload.padding);
+          }
           break;
         }
         case 'SET_USER_LOCATION': {
@@ -531,23 +685,16 @@ const LEAFLET_HTML = `
           }));
           break;
         }
-        case 'SET_ROAD_MARKS': {
-          roadMarksLayer.clearLayers();
-          var marks = msg.payload;
-          if (!map || !marks) break;
-          var addLines = function (lines, style) {
-            (lines || []).forEach(function (line) {
-              if (!Array.isArray(line) || line.length < 2) return;
-              roadMarksLayer.addLayer(L.polyline(line.map(function (p) { return [p[1], p[0]]; }), Object.assign({ renderer: marksRenderer, interactive: false, lineCap: 'round' }, style)));
-            });
-          };
-          addLines(marks.closures, { color: '#DC2626', weight: 7, opacity: 0.9 });
-          addLines(marks.avoided, { color: '#7C3AED', weight: 7, opacity: 0.85, dashArray: '8 6' });
-          if (marks.selected) addLines([marks.selected], { color: '#F59E0B', weight: 9, opacity: 0.95 });
-          break;
-        }
-        case 'SET_TAP_MODE': {
-          tapEnabled = !!(msg.payload && msg.payload.enabled);
+        case 'SET_ROAD_CLOSURES': {
+          roadClosuresLayer.clearLayers();
+          if (!map || !msg.payload) break;
+          msg.payload.forEach(function (line) {
+            if (!Array.isArray(line) || line.length < 2) return;
+            roadClosuresLayer.addLayer(L.polyline(line.map(function (p) { return [p[1], p[0]]; }), {
+              renderer: closuresRenderer, interactive: false, lineCap: 'round',
+              color: '#DC2626', weight: 7, opacity: 0.9,
+            }));
+          });
           break;
         }
         case 'SET_PICKER': {
@@ -581,6 +728,7 @@ export interface MapUserLocation {
   position: LatLng;
   accuracyMeters: number | null;
   pending: boolean;
+  identity?: MapLocationIdentity;
 }
 
 export interface MapViewProps {
@@ -628,13 +776,14 @@ export interface MapViewProps {
   /** Vector roads and water from the installed routing pack, drawn as the offline basemap. */
   packMap?: FeatureCollection<Geometry, { layer: string; kind: string | null; walkable: boolean | null }> | null;
   /** Verified closures, the resident's blocked segments and the segment being marked ([lng, lat] lines). */
-  roadMarks?: { closures: readonly (readonly MapLngLat[])[]; avoided: readonly (readonly MapLngLat[])[]; selected: readonly MapLngLat[] | null } | null;
+  roadClosures?: readonly (readonly MapLngLat[])[] | null;
   /** Route polyline, fitted into view when it changes; null clears it. */
   route?: LatLng[] | null;
+  /** Ordered routes for a selected center. The parent reserves space for its controls. */
+  routeSet?: MapRouteSet | null;
   /** Map area (px) covered by floating controls at the top and bottom; the route is fitted between them. */
   routePadding?: { top: number; bottom: number };
   /** While set, plain taps are reported here instead of placing the picker pin. */
-  onMapTap?: ((position: LatLng) => void) | null;
   style?: ViewStyle;
 }
 
@@ -642,7 +791,7 @@ function userLocationMessage(location: MapUserLocation | null | undefined): MapB
   return {
     type: 'SET_USER_LOCATION',
     payload: location
-      ? { position: location.position, accuracyMeters: location.accuracyMeters, pending: location.pending }
+      ? { ...location }
       : null,
   };
 }
@@ -662,9 +811,17 @@ function sameMapState(left: unknown, right: unknown): boolean {
     && keys.every(key => Object.hasOwn(b, key) && sameMapState(a[key], b[key]));
 }
 
+function currentRouteMessage(route: MapViewProps['route'], routeSet: MapViewProps['routeSet'],
+  padding: MapViewProps['routePadding']): MapBridgeInboundMessage {
+  if (routeSet !== undefined) return routeSet ? { type: 'DRAW_ROUTE_SET', payload: routeSet } : { type: 'CLEAR_ROUTE_SET' };
+  return route && route.length >= 2
+    ? { type: 'DRAW_ROUTE', payload: { points: route, padding } }
+    : { type: 'CLEAR_ROUTE' };
+}
+
 // ── Component ────────────────────────────────────────────────────────────────
 
-const MapViewInner = forwardRef<MapViewHandle, MapViewProps>(({ markers, center, focusPosition, kindColors, boundary, boundaryRefitKey, picker, constrainPicker = true, onPickerMoved, onPickerRejected, userLocation, onMarkerTap, onMapReady, onMapError, zoomControlTop, showTiles = true, packMap = null, roadMarks = null, route = null, routePadding, onMapTap = null, presentation, onBackgroundTap, style }, ref) => {
+const MapViewInner = forwardRef<MapViewHandle, MapViewProps>(({ markers, center, focusPosition, kindColors, boundary, boundaryRefitKey, picker, constrainPicker = true, onPickerMoved, onPickerRejected, userLocation, onMarkerTap, onMapReady, onMapError, zoomControlTop, showTiles = true, packMap = null, roadClosures = null, route = null, routeSet, routePadding, presentation, onBackgroundTap, style }, ref) => {
   const webViewRef = useRef<NativeWebView>(null);
   const isReadyRef = useRef(false);
   const sentStateRef = useRef(new Map<LocalMapInboundMessage['type'], LocalMapInboundMessage>());
@@ -728,7 +885,10 @@ const MapViewInner = forwardRef<MapViewHandle, MapViewProps>(({ markers, center,
       if (!isReadyRef.current) return;
       sendMessage({ type: 'FIT_ALL' });
     },
-    fitBoundary: () => sendMessage({ type: 'FIT_BOUNDARY' }),
+    fitBoundary: padding => sendMessage({ type: 'FIT_BOUNDARY', payload: padding }),
+    fitLocations: (points, padding) => {
+      if (points.length && points.every(isMapPosition)) sendMessage({ type: 'FIT_LOCATIONS', payload: { points, padding } });
+    },
     flyTo: position => {
       if (isMapPosition(position) && Number.isFinite(position.zoom) && position.zoom >= 0 && position.zoom <= 19) {
         sendMessage({ type: 'FLY_TO', payload: position });
@@ -740,10 +900,9 @@ const MapViewInner = forwardRef<MapViewHandle, MapViewProps>(({ markers, center,
 
   useEffect(() => { sendMessage({ type: 'SET_PRESENTATION', payload: presentation ?? null }); }, [presentation]);
 
-  const tapMode = onMapTap !== null;
   useEffect(() => {
     if (!isReadyRef.current) return;
-    sendMessage({ type: 'SET_TILES', payload: { enabled: showTiles } });
+    sendMessage({ type: 'SET_TILES', payload: { enabled: showTiles && !walkingPilot } });
   }, [showTiles]);
 
   useEffect(() => {
@@ -753,18 +912,12 @@ const MapViewInner = forwardRef<MapViewHandle, MapViewProps>(({ markers, center,
 
   useEffect(() => {
     if (!isReadyRef.current) return;
-    sendMessage({ type: 'SET_ROAD_MARKS', payload: roadMarks ?? { closures: [], avoided: [], selected: null } });
-  }, [roadMarks]);
+    sendMessage({ type: 'SET_ROAD_CLOSURES', payload: roadClosures ?? [] });
+  }, [roadClosures]);
 
   useEffect(() => {
-    if (!isReadyRef.current) return;
-    sendMessage({ type: 'SET_TAP_MODE', payload: { enabled: tapMode } });
-  }, [tapMode]);
-
-  useEffect(() => {
-    if (!isReadyRef.current) return;
-    sendMessage(route && route.length >= 2 ? { type: 'DRAW_ROUTE', payload: { points: route, padding: routePaddingRef.current } } : { type: 'CLEAR_ROUTE' });
-  }, [route]);
+    sendMessage(currentRouteMessage(route, routeSet, routePaddingRef.current));
+  }, [route, routeSet]);
 
   // References may change after an equal response; only changed state crosses the bridge.
   useEffect(() => {
@@ -816,7 +969,7 @@ const MapViewInner = forwardRef<MapViewHandle, MapViewProps>(({ markers, center,
     if (!isReadyRef.current) return;
     sendMessage(userLocationMessage(userLocation));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [userLat, userLng, userAccuracy, userPending]);
+  }, [userLat, userLng, userAccuracy, userPending, userLocation?.identity?.initial, userLocation?.identity?.photoUrl, userLocation?.identity?.ringColor]);
 
   // Incoming messages from the WebView.
   function handleMessage(event: { nativeEvent: { data: string } }) {
@@ -830,10 +983,9 @@ const MapViewInner = forwardRef<MapViewHandle, MapViewProps>(({ markers, center,
         if (isReadyRef.current) break;
         isReadyRef.current = true;
         if (presentation) sendMessage({ type: 'SET_PRESENTATION', payload: presentation });
-        sendMessage({ type: 'SET_TILES', payload: { enabled: showTiles } });
+        sendMessage({ type: 'SET_TILES', payload: { enabled: showTiles && !walkingPilot } });
         if (packMap) sendMessage({ type: 'SET_PACK_BASEMAP', payload: { map: packMap } });
-        if (roadMarks) sendMessage({ type: 'SET_ROAD_MARKS', payload: roadMarks });
-        if (tapMode) sendMessage({ type: 'SET_TAP_MODE', payload: { enabled: true } });
+        if (roadClosures) sendMessage({ type: 'SET_ROAD_CLOSURES', payload: roadClosures });
         sendMessage({
           type: 'SET_MARKERS',
           payload: { markers, ...(kindColors ? { kindColors } : {}) },
@@ -852,16 +1004,13 @@ const MapViewInner = forwardRef<MapViewHandle, MapViewProps>(({ markers, center,
         if (userLocation) {
           sendMessage(userLocationMessage(userLocation));
         }
-        if (route && route.length >= 2) sendMessage({ type: 'DRAW_ROUTE', payload: { points: route, padding: routePaddingRef.current } });
+        const routeMessage = currentRouteMessage(route, routeSet, routePaddingRef.current);
+        if (routeMessage.type === 'DRAW_ROUTE' || routeMessage.type === 'DRAW_ROUTE_SET') sendMessage(routeMessage);
         onMapReady?.();
         break;
       }
-      case 'MAP_TAPPED': {
-        if (onMapTap) onMapTap(msg.payload);
-        break;
-      }
       case 'BACKGROUND_TAPPED': {
-        if (presentation && !tapMode && !picker?.enabled) onBackgroundTap?.();
+        if (presentation && !picker?.enabled) onBackgroundTap?.();
         break;
       }
       case 'MARKER_TAPPED': {
@@ -872,7 +1021,7 @@ const MapViewInner = forwardRef<MapViewHandle, MapViewProps>(({ markers, center,
         break;
       }
       case 'PICKER_MOVED': {
-        if (!picker?.enabled || tapMode) break;
+        if (!picker?.enabled) break;
         const pos = msg.payload;
         if (constrainPicker && boundary && !isPointInPolygon(pos, boundary)) {
           // Reject: snap the pin back to the last position that was inside the boundary.

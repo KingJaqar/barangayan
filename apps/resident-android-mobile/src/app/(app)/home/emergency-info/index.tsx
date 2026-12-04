@@ -48,6 +48,11 @@ export default function EmergencyInfoScreen() {
   const { profile } = useProfile();
   const { session } = useAuth();
   const isGuest = !session;
+  const mapProfile = profile?.id === session?.user.id ? profile : null;
+  const mapResidentIdentity = session && !session.user.is_anonymous ? {
+    initial: (mapProfile?.first_name || mapProfile?.full_name || session.user.email)?.match(/\p{L}/u)?.[0].toUpperCase() ?? 'R',
+    photoUrl: mapProfile?.avatar_url,
+  } : undefined;
   const barangayId = profile?.barangay_id ?? null;
 
   const guidelinesSource = useEmergencyGuidelines(barangayId);
@@ -106,6 +111,7 @@ export default function EmergencyInfoScreen() {
             onNearestToggle={setNearestFirst}
             userPosition={userPosition}
             location={location}
+            residentIdentity={mapResidentIdentity}
           />
         </Animated.View>
       ) : (

@@ -19,6 +19,7 @@ import { ConfirmButton } from '@/components/admin/confirm-button';
 import { beginAttempt, notify as toast } from '@/lib/notify';
 import { createSupabaseBrowserClient } from '@/lib/supabase/client';
 import { LoadingButtonContent } from '@/components/loading/loading-button-content';
+import { EvacuationPinColorField } from './evacuation-pin-color-field';
 
 type EvacuationCenter = Tables<'evacuation_centers'>;
 
@@ -67,6 +68,7 @@ export function EvacuationCenterRow({ center }: { center: EvacuationCenter }) {
     (center.facilities as EvacuationCenterFacility[]) ?? [],
   );
   const [verified, setVerified] = useState(center.verified);
+  const [pinColor, setPinColor] = useState<string | null>(center.pin_color ?? null);
 
   const [channelName] = useState(() => `admin-evacuation-centers-${Math.random().toString(36).slice(2)}`);
 
@@ -105,6 +107,7 @@ export function EvacuationCenterRow({ center }: { center: EvacuationCenter }) {
     setContactNumber(center.contact_number ?? '');
     setFacilitiesState((center.facilities as EvacuationCenterFacility[]) ?? []);
     setVerified(center.verified);
+    setPinColor(center.pin_color ?? null);
     setError(null);
     setIsEditing(true);
   }
@@ -135,6 +138,7 @@ export function EvacuationCenterRow({ center }: { center: EvacuationCenter }) {
         contact_number: contactNumber || undefined,
         facilities: facilitiesState,
         verified,
+        pin_color: pinColor,
       });
 
       if (!result.success) {
@@ -157,6 +161,7 @@ export function EvacuationCenterRow({ center }: { center: EvacuationCenter }) {
           contact_number: result.data.contact_number || null,
           facilities: result.data.facilities,
           verified: result.data.verified,
+          pin_color: result.data.pin_color,
         })
         .eq('id', center.id);
       setSubmitting(false);
@@ -183,6 +188,7 @@ export function EvacuationCenterRow({ center }: { center: EvacuationCenter }) {
             contact_number: center.contact_number,
             facilities: center.facilities,
             verified: center.verified,
+            pin_color: center.pin_color ?? null,
           },
           after: {
             name: result.data.name,
@@ -194,6 +200,7 @@ export function EvacuationCenterRow({ center }: { center: EvacuationCenter }) {
             contact_number: result.data.contact_number || null,
             facilities: result.data.facilities,
             verified: result.data.verified,
+            pin_color: result.data.pin_color ?? null,
           },
         },
       }).catch(() => {});
@@ -329,6 +336,8 @@ export function EvacuationCenterRow({ center }: { center: EvacuationCenter }) {
               />
               <span className="font-medium">Verified</span>
             </label>
+
+            <EvacuationPinColorField value={pinColor} onChange={setPinColor} />
 
             <fieldset className={editStyles.full}>
               <legend className={labelClass}>Facilities</legend>

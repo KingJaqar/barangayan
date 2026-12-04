@@ -1,7 +1,10 @@
 import * as Crypto from 'expo-crypto';
 import { Directory, File, Paths } from 'expo-file-system';
+import { verifyPilotModeData } from '@barangayan/shared/src/lib/pilot-mode-data';
 
-import type { PackFiles, RoutingStorage } from './offline-routing';
+import type { LoadedPack, PackFiles, RoutingStorage } from './offline-routing';
+
+const sha256 = (text: string) => Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, text, { encoding: Crypto.CryptoEncoding.HEX });
 
 /**
  * Document-directory storage for the offline routing store (plan R6). It survives sign-out and
@@ -42,18 +45,11 @@ export function documentRoutingStorage(areaId: string): RoutingStorage {
       destination.parentDirectory.create({ intermediates: true, idempotent: true });
       await directoryAt(from).move(destination);
     },
-    async moveFile(from, to) {
-      const source = fileAt(from);
-      if (!source.exists) return;
-      const destination = fileAt(to);
-      ensureParent(destination);
-      await source.move(destination, { overwrite: true });
-    },
     async list(path) {
       const directory = directoryAt(path);
       return directory.exists ? directory.list().map(entry => entry.name) : [];
     },
-    sha256: text => Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, text, { encoding: Crypto.CryptoEncoding.HEX }),
+    sha256,
   };
 }
 
@@ -74,4 +70,12 @@ export function bundledAmpidPack(): PackFiles {
 export function bundledAmpidPackVersion(): string | null {
   const manifest: unknown = require('../../../../data/routing-packs/ampid-1/pack/manifest.json');
   return typeof manifest === 'object' && manifest !== null && 'graphVersion' in manifest && typeof manifest.graphVersion === 'string' ? manifest.graphVersion : null;
+}
+
+/** The companion is bound to the verified graph bytes, including after base-pack recovery. */
+export async function bundledPilotModeData(pack: LoadedPack, expectedDigest: string) {
+  const companion: unknown = require('../../../../data/routing-packs/ampid-1/source/novelty-mode-pilot.generated.json');
+  const graphDigest = pack.manifest.resources.find(entry => entry.path === 'graph.json' && entry.audience === 'device')?.sha256;
+  if (!graphDigest) return null;
+  return verifyPilotModeData(JSON.stringify(companion), expectedDigest, sha256, pack.graph, graphDigest);
 }

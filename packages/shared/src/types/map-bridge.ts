@@ -17,6 +17,20 @@ export interface LatLng {
 /** GeoJSON order ([lng, lat], WGS84), as stored in routing packs. */
 export type MapLngLat = readonly [number, number];
 
+/** Ordered by recommendation, with rank 1 first. */
+export interface MapRouteSet {
+  routes: LatLng[][];
+  color: string;
+  alternateColors?: readonly [string, string];
+  focus?: LatLng[];
+}
+
+export interface MapLocationIdentity {
+  initial: string;
+  photoUrl?: string | null;
+  ringColor: string;
+}
+
 /** Messages sent FROM React Native INTO the WebView (via injectedJavaScript / postMessage). */
 export type MapBridgeInboundMessage =
   | { type: 'SET_CENTER'; payload: LatLng }
@@ -26,17 +40,20 @@ export type MapBridgeInboundMessage =
   | { type: 'SET_BOUNDARY'; payload: { geometry: Polygon | MultiPolygon | null } }
   /** Fits the map to show all current markers regardless of any previously set boundary. */
   | { type: 'FIT_ALL' }
+  | { type: 'FIT_LOCATIONS'; payload: { points: LatLng[]; padding: { top: number; bottom: number } } }
   /**
    * Draws the route and fits the map to it. `padding` (CSS px) is the map area covered by
    * floating controls at the top and bottom, so the route is framed in the visible part.
    */
   | { type: 'DRAW_ROUTE'; payload: { points: LatLng[]; padding?: { top: number; bottom: number } } }
   | { type: 'CLEAR_ROUTE' }
+  | { type: 'DRAW_ROUTE_SET'; payload: MapRouteSet }
+  | { type: 'CLEAR_ROUTE_SET' }
   /**
    * Draws (or clears, if null) the resident's location marker and accuracy circle.
    * `pending` marks a fix awaiting confirmation, which is not yet the routing origin.
    */
-  | { type: 'SET_USER_LOCATION'; payload: { position: LatLng; accuracyMeters: number | null; pending: boolean } | null }
+  | { type: 'SET_USER_LOCATION'; payload: { position: LatLng; accuracyMeters: number | null; pending: boolean; identity?: MapLocationIdentity } | null }
   /**
    * Toggles the location-picker pin (Incident Reports "pin your location" flow — see
    * location-picker-modal.tsx). When `enabled`, a tap anywhere on the map (or a drag of
@@ -54,9 +71,7 @@ export type MapBridgeInboundMessage =
   /** Adds or removes the online OpenStreetMap tile layer. */
   | { type: 'SET_TILES'; payload: { enabled: boolean } }
   /** Verified closures, the resident's own blocked segments and the segment being marked. */
-  | { type: 'SET_ROAD_MARKS'; payload: { closures: readonly (readonly MapLngLat[])[]; avoided: readonly (readonly MapLngLat[])[]; selected: readonly MapLngLat[] | null } }
-  /** While enabled, a plain map tap is reported as MAP_TAPPED (marking a blocked segment). */
-  | { type: 'SET_TAP_MODE'; payload: { enabled: boolean } };
+  | { type: 'SET_ROAD_CLOSURES'; payload: readonly (readonly MapLngLat[])[] };
 
 /** Messages sent FROM the WebView's Leaflet page BACK to React Native. */
 export type MapBridgeOutboundMessage =
@@ -65,9 +80,7 @@ export type MapBridgeOutboundMessage =
   | { type: 'MARKER_TAPPED'; payload: { markerId: string } }
   | { type: 'MAP_MOVED'; payload: { center: LatLng; zoom: number } }
   /** The picker pin was placed (tap) or moved (drag) — see SET_PICKER above. */
-  | { type: 'PICKER_MOVED'; payload: LatLng }
-  /** A plain tap while SET_TAP_MODE is enabled. */
-  | { type: 'MAP_TAPPED'; payload: LatLng };
+  | { type: 'PICKER_MOVED'; payload: LatLng };
 
 export interface MapMarker {
   id: string;
@@ -75,4 +88,6 @@ export interface MapMarker {
   /** e.g. an incident category id or 'evacuation-center' — drives clustering/icon choice. */
   kind: string;
   label?: string;
+  /** Overrides the category color for this pin. */
+  color?: string | null;
 }

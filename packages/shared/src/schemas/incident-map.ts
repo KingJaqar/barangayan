@@ -26,6 +26,7 @@ export interface MapEvacuationMarker {
   position: LatLng;
   kind: 'evacuation';
   label: string;
+  color?: string | null;
   capacity?: number | null;
   currentOccupancy?: number;
 }
@@ -42,6 +43,7 @@ export interface EvacuationCenterRow {
   name: string;
   address: string | null;
   position: { lat: number; lng: number } | null;
+  pin_color?: string | null;
   capacity: number | null;
   current_occupancy: number;
   facilities: string[];

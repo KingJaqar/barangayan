@@ -4,6 +4,9 @@ import {
   floodGridCellAt,
   planEvacuationRoute,
   planEvacuationRouteAsync,
+  planPilotRoutes,
+  planRankedWalkingRoutes,
+  planVerifiedWalkingRoutes,
   prepareRoutingGraph,
   rrlEdgeWeight,
   runFloodBfs,
@@ -15,6 +18,7 @@ import {
   type FloodStation,
   type LngLat,
   type PedestrianAccess,
+  type PilotModeData,
   type PlanRouteInput,
   type PreparedRoutingGraph,
   type RouteRequest,
@@ -23,6 +27,7 @@ import {
   type RoutingEdge,
   type RoutingGraph,
   type StationReading,
+  type VehicleTravelMode,
 } from './evacuation-routing';
 import { haversineDistanceMeters } from './haversine';
 
@@ -1009,5 +1014,184 @@ describe('BFS flood propagation (RRL Algorithm 1, plan 3.3)', () => {
     const [lng, lat] = at(25, 25);
     const outcome = runFloodBfs(fine, [{ stationId: 's', lat, lng, levelMeters: 2.5, criticalMeters: 2 }], FINE);
     expect(outcome.ok && outcome.result.floodedCells).toEqual([0, 1]);
+  });
+});
+
+describe('selected-center walking pilot', () => {
+  // Independent enumeration: O-J followed by exactly one two-edge branch to T.
+  // A-J loops back to a prefix node. Branch lengths and the exact tie come from
+  // the Phase 0 synthetic oracle; the circle intersections realize its metric.
+  function fixture() {
+    const nodes: Record<string, [number, number]> = { O: [-5, 0], J: [0, 0], T: [14, 0] };
+    const lengths: Record<string, number> = { start: 5, back: 10 };
+    const edges: EdgeSpec[] = [{ id: 'start', from: 'O', to: 'J' }, { id: 'back', from: 'A', to: 'J' }];
+    for (const [id, first, last] of [['a', 10, 5], ['b', 15, 10], ['c', 20, 6], ['d', 20, 7]] as const) {
+      const x = (first ** 2 - last ** 2 + 14 ** 2) / 28;
+      nodes[id.toUpperCase()] = [x, Math.sqrt(first ** 2 - x ** 2)];
+      edges.push({ id, from: 'J', to: id.toUpperCase() }, { id: id + 't', from: id.toUpperCase(), to: 'T' });
+      lengths[id] = first;
+      lengths[id + 't'] = last;
+    }
+    const raw = makeGraph(nodes, edges.map(e => ({ ...e, access: 'forward' })));
+    const graph = prepare({ ...raw, edges: raw.edges.map(e => ({ ...e, lengthMeters: lengths[e.id] })) });
+    return { graph, conditions: conditions(graph), profile: FINE, mode: 'walking' as const,
+      centers: [center('selected', 'T')], request: { ...request(-5, 0), centerId: 'selected' },
+      depths: { id: 'synthetic-walking-v1', graphVersion: graph.version,
+        depthMeters: Object.fromEntries(edges.map(e => [e.id, e.id === 'a' ? 0.043 : 0])) } };
+  }
+  const execution = { yieldControl: async () => {} };
+  it('ranks three distinct verified walking routes without applying the pilot depth fixture', async () => {
+    const input = fixture();
+    const result = await planVerifiedWalkingRoutes({
+      ...input,
+      conditions: conditions(input.graph, { closedEdgeIds: ['b'] }),
+    }, execution);
+    expect(result.status).toBe('ok');
+    expect(result.paths.map(path => path.edgeIds)).toEqual([
+      ['start', 'a', 'at'], ['start', 'c', 'ct'], ['start', 'd', 'dt'],
+    ]);
+    expect(result.paths[0].cost).toBe(20);
+  });
+  it.each([
+    [[], ['a', 'b', 'c']], [['a'], ['b', 'c', 'd']], [['a', 'b'], ['c', 'd']],
+    [['a', 'b', 'c'], ['d']], [['start'], []],
+  ])('returns the enumerated route set with closures %j', async (closed, branches) => {
+    const input = fixture();
+    const result = await planRankedWalkingRoutes({ ...input, conditions: conditions(input.graph, { closedEdgeIds: closed }) }, execution);
+    expect(result.paths.map(p => p.edgeIds)).toEqual(branches.map(b => ['start', b, b + 't']));
+    const costs: Record<string, number> = { a: 30, b: 30, c: 31, d: 32 };
+    const distances: Record<string, number> = { a: 20, b: 30, c: 31, d: 32 };
+    expect(result.paths.map(p => p.cost)).toEqual(branches.map(b => costs[b]));
+    expect(result.paths.map(p => p.distanceMeters)).toEqual(branches.map(b => distances[b]));
+    expect(result.status).toBe(branches.length ? 'ok' : 'no_route_within_coverage');
+  });
+  it('respects personal blocks, unknown and ineligible depths and rejects a different fixture graph', async () => {
+    const input = fixture();
+    input.request.avoidEdgeIds = ['b'];
+    delete input.depths.depthMeters.c;
+    input.depths.depthMeters.d = 0.43;
+    expect((await planRankedWalkingRoutes(input, execution)).paths.map(p => p.edgeIds)).toEqual([['start', 'a', 'at']]);
+    input.depths.graphVersion = 'different';
+    expect((await planRankedWalkingRoutes(input, execution)).status).toBe('invalid_conditions');
+  });
+  it('orders fractional costs before the segment-ID tie break', async () => {
+    const input = fixture();
+    input.depths.depthMeters.a += 0.000000001;
+    expect((await planRankedWalkingRoutes(input, execution)).paths.map(p => p.edgeIds[1])).toEqual(['b', 'a', 'c']);
+  });
+  it('starts both directions at an interior projection and never crosses it again', async () => {
+    const graph = ladder();
+    const input = { graph, conditions: conditions(graph), centers: [center('selected', 'C')], mode: 'walking' as const,
+      request: { ...request(50, 0), centerId: 'selected', originEdgeId: 'AB' }, profile: FINE,
+      depths: { id: 'dry', graphVersion: graph.version, depthMeters: Object.fromEntries(graph.edges.map(e => [e.id, 0])) } };
+    const { paths } = await planRankedWalkingRoutes(input, execution);
+    expect(paths.map(p => p.edgeIds)).toEqual([['AB', 'BC'], ['AB', 'AD', 'DE', 'EC']]);
+    expect(paths[0].distanceMeters).toBeCloseTo(150, 0);
+    expect(paths[0].geometry[0]).toEqual(paths[1].geometry[0]);
+    expect(paths[1].durationSeconds).toBeCloseTo(paths[1].distanceMeters / 1.2);
+  });
+  it('cancels the obsolete search at a yield when a new destination finishes', async () => {
+    const input = fixture();
+    const cancel = { aborted: false };
+    const result = await planRankedWalkingRoutes(input, { cancel, yieldControl: async () => {
+      cancel.aborted = true;
+      const newer = await planRankedWalkingRoutes({ ...input, request: { ...input.request, centerId: 'other' } }, execution);
+      expect(newer.status).toBe('center_unavailable');
+    } });
+    expect(result.status).toBe('cancelled');
+    expect(result.paths).toEqual([]);
+  });
+});
+
+describe('selected-center mode pilot', () => {
+  const execution = { yieldControl: async () => {} };
+
+  function corridor() {
+    const graph = prepare(makeGraph({ A: [0, 0], B: [40, 0], C: [80, 0], D: [40, 20] }, [
+      { id: 'AB', from: 'A', to: 'B' }, { id: 'BC', from: 'B', to: 'C' },
+      { id: 'AD', from: 'A', to: 'D', stairs: true }, { id: 'DC', from: 'D', to: 'C' },
+    ]));
+    const data: PilotModeData = {
+      id: 'synthetic-mode-boundaries', graphVersion: graph.version,
+      depthMeters: { AB: 0, BC: 0, AD: 0, DC: 0 },
+      vehicleAccess: new Map([
+        ['AB', { motorcycle_tricycle: 'forward', car: 'forward' }],
+        ['BC', { motorcycle_tricycle: 'both', car: 'both' }],
+        ['AD', { motorcycle_tricycle: 'both', car: 'both' }], // stairs are excluded even if supplied in error
+        ['DC', { motorcycle_tricycle: 'both', car: 'none' }], // signed restriction
+      ]),
+      entrances: new Map([['selected', { walking: 'C', motorcycle_tricycle: 'C', car: 'C' }]]),
+    };
+    return {
+      data, graph, profile: FINE, conditions: conditions(graph),
+      centers: [center('selected', 'C'), center('other', 'B')],
+      request: { ...request(20, 0, { originEdgeId: 'AB' }), centerId: 'selected' },
+    };
+  }
+
+  it.each([
+    ['walking', 0.43, 0.43 - 1e-8, true],
+    ['walking', 0.43, 0.43, false],
+    ['walking', 0.43, 0.43 + 1e-8, false],
+    ['motorcycle_tricycle', 0.25, 0.25 - 1e-8, true],
+    ['motorcycle_tricycle', 0.25, 0.25, true],
+    ['motorcycle_tricycle', 0.25, 0.25 + 1e-8, false],
+    ['car', 0.33, 0.33 - 1e-8, true],
+    ['car', 0.33, 0.33, false],
+    ['car', 0.33, 0.33 + 1e-8, false],
+  ] as const)('matches the %s depth oracle, limit %s and depth %s', async (mode, limit, depth, eligible) => {
+    const input = corridor();
+    const data = { ...input.data, depthMeters: { AB: depth, BC: 0 } };
+    const result = await planPilotRoutes(input, mode, data, execution);
+    expect(result.paths.map(path => path.edgeIds)).toEqual(eligible ? [['AB', 'BC']] : []);
+    if (eligible) {
+      const path = result.paths[0];
+      expect(path.distanceMeters).toBeCloseTo(60, 4);
+      expect(path.cost).toBeCloseTo(20 * (1 + 10 * depth / limit) + 40, 4);
+      if (mode === 'walking') expect(path.durationSeconds).toBeCloseTo(path.distanceMeters / 1.2, 8);
+      else expect(path.durationSeconds).toBeNull();
+    }
+  });
+
+  it.each(['car', 'motorcycle_tricycle'] as const)('enforces %s direction, access and closures at the virtual origin', async mode => {
+    const input = corridor();
+    const run = (changes: Partial<typeof input>, data = input.data) => planPilotRoutes({ ...input, ...changes }, mode, data, execution);
+    const open = await run({});
+    expect(open.paths.map(path => path.edgeIds)).toEqual([['AB', 'BC']]);
+    expect(open.paths[0].cost).toBeCloseTo(60, 4);
+    expect(open.warnings).toEqual([]);
+    expect((await run({ conditions: conditions(input.graph, { closedEdgeIds: ['BC'] }) })).paths).toEqual([]);
+    expect((await run({ request: { ...input.request, avoidEdgeIds: ['BC'] } })).paths).toEqual([]);
+    expect((await run({ request: { ...input.request, avoidEdgeIds: ['AB'] } })).paths).toEqual([]);
+    const reverse = new Map(input.data.vehicleAccess);
+    reverse.set('AB', { car: 'backward', motorcycle_tricycle: 'backward' });
+    expect((await run({}, { ...input.data, vehicleAccess: reverse })).paths).toEqual([]);
+    const signed = new Map(input.data.vehicleAccess);
+    signed.set('BC', { car: 'none', motorcycle_tricycle: 'both' });
+    expect((await run({}, { ...input.data, vehicleAccess: signed })).paths).toHaveLength(mode === 'car' ? 0 : 1);
+    const unknown = await run({}, { ...input.data, depthMeters: { AB: 0 } });
+    expect(unknown.paths).toEqual([]);
+    expect(unknown.warnings).toContainEqual({ code: 'unknown_segment_depth' });
+  });
+
+  it('requires a compatible pack and matching entrance while retaining snapshot availability', async () => {
+    const input = corridor();
+    const mode: VehicleTravelMode = 'car';
+    const run = (data = input.data, centers = input.centers) => planPilotRoutes({ ...input, centers }, mode, data, execution);
+    expect((await run({ ...input.data, graphVersion: 'other' })).status).toBe('invalid_conditions');
+    for (const value of [-1, Infinity, NaN]) {
+      expect((await run({ ...input.data, depthMeters: { AB: value } })).status).toBe('invalid_conditions');
+    }
+    const missing = await run({ ...input.data, entrances: new Map([['selected', { walking: 'C' }]]) });
+    expect(missing).toMatchObject({ destination: 'selected', status: 'center_unavailable', paths: [],
+      warnings: [{ code: 'mode_entrance_missing', centerId: 'selected' }] });
+    expect((await run(input.data, [center('selected', null)])).status).toBe('center_unavailable');
+    expect((await run(input.data, [center('selected', 'B')])).status).toBe('center_unavailable');
+    expect((await run(input.data, [center('selected', 'C', { availability: 'unavailable' })])).status).toBe('center_unavailable');
+    const alternate = await run({ ...input.data, entrances: new Map([['selected', { walking: 'C', car: 'B' }]]) });
+    expect(alternate.paths[0]).toMatchObject({ centerId: 'selected', edgeIds: ['AB'] });
+    expect(await run(input.data, [center('selected', 'C', { availability: 'unknown' })])).toMatchObject({
+      status: 'ok', centerTier: 'unknown', warnings: [{ code: 'unknown_center_availability', centerId: 'selected' }],
+    });
   });
 });

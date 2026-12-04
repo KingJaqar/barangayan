@@ -116,16 +116,15 @@ try {
     await search.press('Escape');
   }
   report.checks.push('Account and actual navbar popup bounds at 320/390/768/1024/1440'); save();
-  for (const section of ['services', 'announcements', 'waste-management', 'hub', 'evacuation-centers']) {
+  for (const section of ['services', 'announcements', 'hub', 'evacuation-centers']) {
     await page.goto(`${server.url}/coverage?mode=archive&section=${section}`);
     await page.getByRole('combobox', { name: 'Sort by', exact: true }).click();
     assert.equal(await page.getByRole('listbox').getByRole('option', { name: 'Archived on' }).count(), 1);
     await page.keyboard.press('Escape');
     assert.equal(await page.getByRole('combobox', { name: 'Rows per page' }).count(), 1);
     assert.equal(await page.getByRole('button', { name: /^Edit / }).count(), 0);
-    if (section === 'waste-management') assert.equal(await page.getByRole('group', { name: 'Archived waste records' }).getByRole('button').count(), 3);
   }
-  report.checks.push('All five content archive sections: Archived on, direction/page size; waste kind tabs preserved; read-only tables');
+  report.checks.push('All four content archive sections: Archived on, direction/page size, and read-only tables');
   assert.deepEqual(report.errors, []); assert.deepEqual(report.warnings, []); save();
 } catch (error) { report.failure = error.stack; save(); throw error; }
 finally { await browser.close(); await server.close(); }

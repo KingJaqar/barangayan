@@ -1,6 +1,6 @@
 import {
   Building2, CircleHelp, FileText, Heart, Info, LockKeyhole, Mail,
-  MapPin, Megaphone, QrCode, ReceiptText, Recycle, Route, ScrollText,
+  MapPin, Megaphone, QrCode, ReceiptText, Route, ScrollText,
   Settings, UserRoundCog, UsersRound, TriangleAlert, type LucideIcon,
 } from 'lucide-react';
 
@@ -18,7 +18,6 @@ const MODULE_ICONS: Record<ModuleKey, LucideIcon> = {
   'incident-reports': TriangleAlert,
   health: Heart,
   'health-applicants': MedicalApplicantIcon,
-  'waste-management': Recycle,
   hub: Building2,
   'evacuation-centers': MapPin,
   'evacuation-routing': Route,

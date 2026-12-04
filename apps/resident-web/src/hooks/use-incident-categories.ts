@@ -9,7 +9,6 @@ export interface IncidentCategoryRow {
   name: string;
   color: string | null;
   icon: string | null;
-  is_trash_related: boolean;
 }
 
 /** Fetches all incident categories (C-005) — public read, no auth needed. */
@@ -24,7 +23,7 @@ export function useIncidentCategories(): {
     const supabase = createSupabaseBrowserClient();
     supabase
       .from('incident_categories')
-      .select('id, name, color, icon, is_trash_related')
+      .select('id, name, color, icon')
       .order('name')
       .then(({ data }) => {
         setCategories((data ?? []) as IncidentCategoryRow[]);

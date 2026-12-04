@@ -224,12 +224,6 @@ begin
    raise exception 'incident_category_not_in_barangay' using errcode='23514';
   end if;
  end if;
- if new.zone_id is not null and (tg_op='INSERT' or new.zone_id is distinct from old.zone_id) then
-  if not exists(select 1 from public.waste_zones z where z.id=new.zone_id and z.barangay_id=new.barangay_id
-                and z.is_active and z.deleted_at is null) then
-   raise exception 'incident_zone_not_in_barangay' using errcode='23514';
-  end if;
- end if;
 
  if v_admin then return new; end if;
 
@@ -974,57 +968,6 @@ begin
       'Use the server-side verification endpoint instead.';
   end if;
   return new;
-end;
-$function$;
-
-CREATE OR REPLACE FUNCTION public.recompute_waste_zone_scores()
-  RETURNS void
-  LANGUAGE plpgsql
-  SECURITY DEFINER
-  SET search_path TO 'public'
-  AS $function$
-declare
-  -- Keep in sync with DEFAULT_TRASH_SCORING_CONFIG.halfLifeDays
-  -- (packages/shared/src/constants/priority-weights.ts) — same formula as the
-  -- client-side trashIncidentScore() helper (packages/shared/src/lib/format.ts),
-  -- just evaluated in SQL against a whole zone instead of one incident in JS.
-  v_half_life_days numeric := 14;
-begin
-  update public.waste_zones z
-  set trash_score = coalesce(scores.total_score, 0),
-      trash_score_updated_at = now()
-  from (
-    select
-      i.zone_id,
-      sum(
-        i.confirmation_count *
-        exp(-ln(2) / v_half_life_days * (extract(epoch from (now() - i.created_at)) / 86400.0))
-      ) as total_score
-    from public.incidents i
-    join public.incident_categories c on c.id = i.category_id
-    where c.is_trash_related = true
-      and i.deleted_at is null
-      and i.zone_id is not null
-      and i.confirmation_count > 0
-    group by i.zone_id
-  ) scores
-  where z.id = scores.zone_id;
-
-  -- Zones with no currently-scoring incidents reset to 0 instead of keeping a
-  -- stale score from reports that have since aged out (0 confirmations) or
-  -- been resolved/deleted.
-  update public.waste_zones z
-  set trash_score = 0, trash_score_updated_at = now()
-  where z.trash_score != 0
-    and not exists (
-      select 1
-      from public.incidents i
-      join public.incident_categories c on c.id = i.category_id
-      where i.zone_id = z.id
-        and c.is_trash_related = true
-        and i.deleted_at is null
-        and i.confirmation_count > 0
-    );
 end;
 $function$;
 

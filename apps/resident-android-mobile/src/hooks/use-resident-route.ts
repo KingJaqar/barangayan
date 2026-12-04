@@ -5,15 +5,14 @@ import {
   type ConnectedRouteFailure,
   type ConnectedRouteOutcome,
 } from '@barangayan/shared/src/lib/connected-route-client';
-import type { CenterRouteSummary } from '@barangayan/shared/src/lib/evacuation-routing';
+import type { CenterRouteSummary, PilotTravelMode } from '@barangayan/shared/src/lib/evacuation-routing';
 import type { RouteServiceProvenance } from '@barangayan/shared/src/lib/evacuation-route-service';
 import { useEffect, useMemo, useState } from 'react';
 
 import { useLocalRoute, type LocalRouteState } from '@/hooks/use-local-route';
+import { modePilotDigest, walkingPilot } from '@/lib/walking-pilot';
 import {
-  avoidedEdgeIds,
   type LoadedPack,
-  type LocalAvoidanceRecord,
   type StoredConditions,
 } from '@/lib/offline-routing';
 
@@ -51,7 +50,7 @@ function sameRoute(a: ConnectedRouteOutcome, b: ConnectedRouteOutcome): boolean 
 /**
  * Connected route over the local one (DRRM routing plan R7). The local route is always computed
  * first, so guidance is ready without the network; a connected route replaces it only while its
- * request key (graph, origin revision, center, street choice, avoidance set and conditions
+ * request key (graph, origin revision, center, street choice and conditions
  * revision) still matches. A failed or missing connected route returns the screen to labelled
  * local mode, and connected mode is restored only by a later successful request (section 4).
  */
@@ -60,16 +59,16 @@ export function useResidentRoute(options: {
   active: boolean;
   pack: LoadedPack | null;
   conditions: StoredConditions | null;
-  avoidance: readonly LocalAvoidanceRecord[];
   origin: ConfirmedOrigin | null;
   centerId: string | null;
   originEdgeId: string | null;
+  travelMode: PilotTravelMode;
   /** NetInfo says the internet is unreachable; no request is made (mode stays local). */
   internetUnreachable: boolean;
 }): ResidentRouteState {
-  const { active, pack, conditions, avoidance, origin, centerId, originEdgeId, internetUnreachable } = options;
-  const local = useLocalRoute({ active, pack, conditions, avoidance, origin, centerId, originEdgeId });
-  const avoid = useMemo(() => avoidedEdgeIds(avoidance), [avoidance]);
+  const { active, pack, conditions, origin, centerId, originEdgeId, travelMode, internetUnreachable } = options;
+  const modeSupported = travelMode === 'walking' || modePilotDigest !== null;
+  const local = useLocalRoute({ active: active && modeSupported, pack, conditions, origin, centerId, originEdgeId, travelMode });
   const [entry, setEntry] = useState<ConnectedEntry | null>(null);
 
   const graphVersion = pack?.graph.version ?? null;
@@ -78,9 +77,9 @@ export function useResidentRoute(options: {
   const lng = origin?.lng;
   const accuracyMeters = origin?.accuracyMeters ?? null;
   const revision = origin?.revision;
-  const canRequest = graphVersion !== null && lat !== undefined && lng !== undefined && revision !== undefined && !internetUnreachable && SERVICE_URL.startsWith('http');
+  const canRequest = !walkingPilot && modeSupported && graphVersion !== null && lat !== undefined && lng !== undefined && revision !== undefined && !internetUnreachable && SERVICE_URL.startsWith('http');
   const key = canRequest
-    ? JSON.stringify([graphVersion, revision, lat, lng, accuracyMeters, centerId, originEdgeId, avoid, conditionsRevision])
+    ? JSON.stringify([graphVersion, revision, lat, lng, accuracyMeters, centerId, originEdgeId, conditionsRevision])
     : null;
 
   useEffect(() => {
@@ -108,7 +107,7 @@ export function useResidentRoute(options: {
           origin: requestOrigin,
           originEdgeId,
           centerId,
-          avoidEdgeIds: avoid,
+          avoidEdgeIds: [],
           minConditionsRevision: conditionsRevision,
         },
       });
@@ -124,14 +123,18 @@ export function useResidentRoute(options: {
       controller.abort();
       if (timer !== null) clearTimeout(timer);
     };
-  }, [active, key, graphVersion, lat, lng, accuracyMeters, revision, centerId, originEdgeId, avoid, conditionsRevision]);
+  }, [active, key, graphVersion, lat, lng, accuracyMeters, revision, centerId, originEdgeId, conditionsRevision]);
 
   const current = key !== null && entry !== null && entry.key === key ? entry.outcome : null;
   const connected = current !== null && current.kind === 'route' ? current : null;
+  const rankedLocal = local.status === 'done' && local.result.status === 'ok' && 'paths' in local.result;
+  const useConnected = connected !== null && !(rankedLocal && connected.result.status === 'ok' &&
+    local.result.provenance.graphVersion === connected.result.provenance.graphVersion &&
+    local.result.provenance.conditionsRevision === connected.result.provenance.conditionsRevision);
 
   const route = useMemo<LocalRouteState>(
-    () => (connected !== null ? { status: 'done', result: connected.result, computeMs: 0 } : local),
-    [connected, local],
+    () => (useConnected ? { status: 'done', result: connected.result, computeMs: 0 } : local),
+    [useConnected, connected, local],
   );
   const ranking = useMemo<CenterRouteSummary[] | null>(() => {
     if (route.status !== 'done') return null;
@@ -141,7 +144,7 @@ export function useResidentRoute(options: {
 
   return {
     route,
-    mode: connected !== null ? 'connected' : 'local',
+    mode: useConnected ? 'connected' : 'local',
     connectedFailure: current !== null && current.kind === 'failure' ? current.failure : null,
     connectedPending: active && key !== null && current === null,
     service: connected !== null ? connected.service : null,

@@ -69,7 +69,6 @@ begin
     'features', jsonb_build_object(
       'allowGuestCheckIn',       true,
       'requireIdVerification',   true,
-      'enableWasteNotifications', true,
       'enableEmergencyAlerts',    true
     )
   );

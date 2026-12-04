@@ -22,7 +22,7 @@ import { useIncidents } from '@/hooks/use-incidents';
 import { useProfile } from '@/hooks/use-profile';
 import { useResidentReducedMotion } from '@/hooks/use-resident-reduced-motion';
 import { useTheme } from '@/hooks/use-theme';
-import { isMapPosition } from '@/lib/map-presentation';
+import { isMapPosition, MAP_ATTRIBUTION_CLEARANCE } from '@/lib/map-presentation';
 
 type MapTab = 'incidents' | 'evacuation';
 type PermissionStatus = Location.LocationPermissionResponse['status'];
@@ -32,7 +32,6 @@ export default function MapsScreen() {
   const { resident } = useTheme();
   const { fontId } = useFontPreference();
   const fontFamily = getMobileFontFamily(fontId);
-  const bottomTabInset = useFloatingTabInset();
   const fullTabInset = useFloatingTabInset(true);
   const { bottom: systemBottomInset } = useSafeAreaInsets();
   const { mapNavHidden, setMapNavHidden, mapNavProgress } = useFloatingTabLayout();
@@ -98,9 +97,8 @@ export default function MapsScreen() {
     };
   }, [searchActive]);
   const [overlayHeight, setOverlayHeight] = useState(48);
-  // Keep the 44dp chevron above system navigation and all map controls above it.
-  const revealHiddenBottom = systemBottomInset + 12;
-  const revealVisibleBottom = Math.max(revealHiddenBottom, fullTabInset - 4);
+  const revealHiddenBottom = systemBottomInset + MAP_ATTRIBUTION_CLEARANCE;
+  const revealVisibleBottom = Math.max(revealHiddenBottom, fullTabInset + MAP_ATTRIBUTION_CLEARANCE - 4);
   const navHiddenBottom = revealHiddenBottom + 44 + 28;
   const navVisibleBottom = revealVisibleBottom + 44 + 28;
   const overlayBottom = mapNavHidden ? navHiddenBottom : navVisibleBottom;
@@ -233,9 +231,9 @@ export default function MapsScreen() {
   const presentation = useMemo(() => ({
     selectedMarkerId: selected?.id ?? null, reducedMotion,
     padding: { top: topHeight + 24, bottom: overlayBottom + overlayHeight + 24 },
-    attributionBottom: Math.max(bottomTabInset + 4, systemBottomInset + 56), surface: resident.card, text: resident.text,
+    attributionBottom: systemBottomInset, surface: resident.card, text: resident.text,
     border: resident.border, fontFamily: fontFamily ?? 'sans-serif',
-  }), [selected?.id, reducedMotion, topHeight, overlayBottom, overlayHeight, bottomTabInset, systemBottomInset, resident.card, resident.text, resident.border, fontFamily]);
+  }), [selected?.id, reducedMotion, topHeight, overlayBottom, overlayHeight, systemBottomInset, resident.card, resident.text, resident.border, fontFamily]);
   function clearSelection() { setSelectedId(null); }
   const controls = <View style={styles.controls}>
     <View style={[styles.pill, { backgroundColor: resident.card, borderColor: resident.border }]}>

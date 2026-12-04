@@ -1,5 +1,8 @@
 import {
+  ANDROID_LOCATION_ACQUISITION_TIMEOUT_MS,
   DeviceLocationController,
+  LOCATION_AUTO_ACCEPT_MAX_ACCURACY_M,
+  LOCATION_AUTO_ACCEPT_MAX_AGE_MS,
   type LocationAdapter,
   type LocationFix,
   type LocationFixSource,
@@ -29,10 +32,18 @@ function toFix(location: Location.LocationObject, source: LocationFixSource): Lo
 }
 
 const expoLocationAdapter: LocationAdapter = {
+  acquisitionTimeoutMs: ANDROID_LOCATION_ACQUISITION_TIMEOUT_MS,
   availability: () => 'ok',
   getPermission: async () => toPermission(await Location.getForegroundPermissionsAsync()),
   requestPermission: async () => toPermission(await Location.requestForegroundPermissionsAsync()),
   servicesEnabled: () => Location.hasServicesEnabledAsync(),
+  lastKnown: async () => {
+    const location = await Location.getLastKnownPositionAsync({
+      maxAge: LOCATION_AUTO_ACCEPT_MAX_AGE_MS,
+      requiredAccuracy: LOCATION_AUTO_ACCEPT_MAX_ACCURACY_M,
+    });
+    return location ? toFix(location, 'last-known') : null;
+  },
   watch: async (onFix, onError) => {
     const subscription = await Location.watchPositionAsync(
       // The improve-accuracy system dialog would background the app, which stops and
@@ -42,10 +53,6 @@ const expoLocationAdapter: LocationAdapter = {
       () => onError('unavailable'),
     );
     return () => subscription.remove();
-  },
-  lastKnown: async () => {
-    const location = await Location.getLastKnownPositionAsync();
-    return location ? toFix(location, 'last-known') : null;
   },
 };
 

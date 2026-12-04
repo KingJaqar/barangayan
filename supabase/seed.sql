@@ -29,15 +29,15 @@ on conflict do nothing;
 
 -- 0023 fills existing tenants during migration. The local pilot is created
 -- afterward, so populate the same categories before the sample incident rows.
-insert into public.incident_categories (barangay_id, name, color, icon, is_trash_related)
-select '00000000-0000-0000-0000-000000000001'::uuid, name, color, icon, is_trash_related
+insert into public.incident_categories (barangay_id, name, color, icon)
+select '00000000-0000-0000-0000-000000000001'::uuid, name, color, icon
 from (values
-  ('Damaged Street Light', '#F59E0B', 'bulb-outline', false),
-  ('Road Damage', '#EF4444', 'construct-outline', false),
-  ('Drainage Issue', '#3B82F6', 'water-outline', true),
-  ('Illegal Dumping', '#10B981', 'trash-outline', true),
-  ('Flooding', '#6366F1', 'thunderstorm-outline', false)
-) as categories(name, color, icon, is_trash_related)
+  ('Damaged Street Light', '#F59E0B', 'bulb-outline'),
+  ('Road Damage', '#EF4444', 'construct-outline'),
+  ('Drainage Issue', '#3B82F6', 'water-outline'),
+  ('Illegal Dumping', '#10B981', 'trash-outline'),
+  ('Flooding', '#6366F1', 'thunderstorm-outline')
+) as categories(name, color, icon)
 on conflict (barangay_id, name) do nothing;
 
 -- Mirrors packages/shared/src/constants/document-catalog-shape.ts's SEED_DOCUMENT_TYPES —

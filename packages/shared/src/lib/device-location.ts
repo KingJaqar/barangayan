@@ -17,6 +17,7 @@ export const LOCATION_AUTO_ACCEPT_MAX_ACCURACY_M = 50;
 export const LOCATION_SLOW_AFTER_MS = 10 * 1000;
 /** ...and stops after this long. */
 export const LOCATION_ACQUISITION_TIMEOUT_MS = 45 * 1000;
+export const ANDROID_LOCATION_ACQUISITION_TIMEOUT_MS = 20 * 1000;
 
 export type LocationFixSource = 'current' | 'last-known';
 
@@ -99,6 +100,9 @@ export interface LocationAdapter {
   servicesEnabled(): Promise<boolean>;
   /** Starts foreground high-accuracy updates; resolves to a function that stops them. */
   watch(onFix: (fix: LocationFix) => void, onError: (error: LocationWatchError) => void): Promise<() => void>;
+  /** Overrides the default deadline for the live watch and cache lookup. */
+  acquisitionTimeoutMs?: number;
+  /** Optional cached position to offer while the live watch searches. */
   lastKnown?(): Promise<LocationFix | null>;
 }
 
@@ -209,7 +213,9 @@ export function describeDeviceLocation(state: DeviceLocationState, platform: Loc
     case 'confirmation-required': {
       const pending = state.pending;
       if (!pending) return null;
-      const details = pending.concerns.map((concern) => concernText(concern, pending.fix, platform));
+      const details = pending.concerns
+        .filter(concern => concern !== 'stale' || pending.fix.source !== 'last-known')
+        .map(concern => concernText(concern, pending.fix, platform));
       if (state.activeRequestId !== null) details.push('Still looking for a better fix…');
       const actions: LocationAction[] = ['confirm', 'reject'];
       if (native && pending.concerns.includes('approximate-permission')) actions.push('open-settings');
@@ -258,14 +264,16 @@ export function describeDeviceLocation(state: DeviceLocationState, platform: Loc
         return { tone: 'error', title: "This browser can't share your location", detail: null, busy: false, actions: [] };
       }
       return { tone: 'error', title: "Couldn't get your location", detail: `Try again in a moment.${keptOrigin}`, busy: false, actions: ['retry'] };
-    case 'timed-out':
+    case 'timed-out': {
+      const timeoutMs = platform === 'android' ? ANDROID_LOCATION_ACQUISITION_TIMEOUT_MS : LOCATION_ACQUISITION_TIMEOUT_MS;
       return {
         tone: 'error',
-        title: `No location fix after ${LOCATION_ACQUISITION_TIMEOUT_MS / 1000} seconds`,
+        title: `No location fix after ${timeoutMs / 1000} seconds`,
         detail: `Try again outdoors or near a window.${keptOrigin}`,
         busy: false,
         actions: ['retry'],
       };
+    }
   }
 }
 
@@ -279,6 +287,7 @@ function isBetterFix(candidate: LocationFix, current: LocationFix): boolean {
 
 interface Session {
   id: number;
+  cacheLookup: Promise<void> | null;
   stopWatch: (() => void) | null;
   timers: ReturnType<typeof setTimeout>[];
 }
@@ -311,7 +320,7 @@ export class DeviceLocationController {
     this.endSession();
     this.interrupted = false;
     const id = this.nextRequestId++;
-    const session: Session = { id, stopWatch: null, timers: [] };
+    const session: Session = { id, cacheLookup: null, stopWatch: null, timers: [] };
     this.session = session;
 
     const environment = this.adapter.availability();
@@ -363,10 +372,15 @@ export class DeviceLocationController {
           if (this.owns(id)) this.set({ slow: true });
         }, LOCATION_SLOW_AFTER_MS),
         setTimeout(() => {
-          void this.handleTimeout(id);
-        }, LOCATION_ACQUISITION_TIMEOUT_MS),
+          this.finish(id, { status: this.state.pending ? 'confirmation-required' : 'timed-out' });
+        }, this.adapter.acquisitionTimeoutMs ?? LOCATION_ACQUISITION_TIMEOUT_MS),
       );
 
+      if (permission.state === 'granted' && this.adapter.lastKnown) {
+        session.cacheLookup = this.offerLastKnown(id).then(() => {
+          session.cacheLookup = null;
+        });
+      }
       const stopWatch = await this.adapter.watch(
         (fix) => this.handleFix(id, fix),
         (error) => this.handleWatchError(id, error),
@@ -379,7 +393,7 @@ export class DeviceLocationController {
       }
       session.stopWatch = stopWatch;
     } catch {
-      if (this.owns(id)) this.failWith(id, 'unavailable');
+      this.handleWatchError(id, 'unavailable');
     }
   }
 
@@ -463,31 +477,21 @@ export class DeviceLocationController {
       this.set({ status: 'denied', canAskAgain: true, activeRequestId: null, slow: false, pending: null });
       return;
     }
+    const cacheLookup = this.session?.cacheLookup;
+    if (cacheLookup && !this.state.pending) {
+      void cacheLookup.then(() => this.failWith(id, error));
+      return;
+    }
     this.failWith(id, error);
   }
 
-  private async handleTimeout(id: number): Promise<void> {
-    if (!this.owns(id)) return;
-    this.stopWatching();
-    if (this.state.pending) {
-      this.finish(id, { status: 'confirmation-required' });
-      return;
+  private async offerLastKnown(id: number): Promise<void> {
+    try {
+      const fix = await this.adapter.lastKnown?.();
+      if (fix) this.handleFix(id, { ...fix, source: 'last-known' });
+    } catch {
+      // A cache miss or provider error still leaves the live watch available.
     }
-    if (this.adapter.lastKnown) {
-      try {
-        const fix = await this.adapter.lastKnown();
-        if (!this.owns(id)) return;
-        if (fix && isValidLocationFix(fix)) {
-          // Last-known fixes are labelled and never promoted without confirmation.
-          const concerns = assessLocationFix({ ...fix, source: 'last-known' }, this.state.approximate);
-          this.finish(id, { status: 'confirmation-required', pending: { fix: { ...fix, source: 'last-known' }, concerns } });
-          return;
-        }
-      } catch {
-        if (!this.owns(id)) return;
-      }
-    }
-    this.finish(id, { status: 'timed-out' });
   }
 
   private failWith(id: number, error: 'unavailable' | 'timed-out'): void {

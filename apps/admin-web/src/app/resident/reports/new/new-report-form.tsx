@@ -8,14 +8,12 @@ import { notify as toast } from '@/lib/notify';
 import { createSupabaseBrowserClient } from '@/lib/supabase/client';
 import { incidentReportSchema, reverseGeocode, type Tables } from '@barangayan/shared';
 
-type CategoryOption = Pick<Tables<'incident_categories'>, 'id' | 'name' | 'color' | 'is_trash_related'>;
-type ZoneOption = Pick<Tables<'waste_zones'>, 'id' | 'name'>;
+type CategoryOption = Pick<Tables<'incident_categories'>, 'id' | 'name' | 'color'>;
 
-export function NewReportForm({ categories, zones }: { categories: CategoryOption[]; zones: ZoneOption[] }) {
+export function NewReportForm({ categories }: { categories: CategoryOption[] }) {
   const router = useRouter();
   const [title, setTitle] = useState('');
   const [categoryId, setCategoryId] = useState('');
-  const [zoneId, setZoneId] = useState('');
   const [description, setDescription] = useState('');
   const [location, setLocation] = useState<{ lat: number; lng: number } | null>(null);
   const [locating, setLocating] = useState(false);
@@ -89,7 +87,6 @@ export function NewReportForm({ categories, zones }: { categories: CategoryOptio
       barangay_id: profile!.barangay_id,
       reporter_id: user!.id,
       category_id: parsed.data.categoryId,
-      zone_id: zoneId || null,
       title: parsed.data.title,
       description: parsed.data.description ?? null,
       photo_urls: [],
@@ -144,28 +141,6 @@ export function NewReportForm({ categories, zones }: { categories: CategoryOptio
           {categories.length === 0 && <p className="text-sm text-zinc-500">No categories configured.</p>}
         </div>
       </div>
-
-      {categories.find((c) => c.id === categoryId)?.is_trash_related && zones.length > 0 && (
-        <div>
-          <span className="mb-2 block text-sm font-medium">Collection Zone</span>
-          <p className="mb-2 text-xs text-zinc-500">Which zone is this in? Helps the barangay track dumping hotspots.</p>
-          <div className="flex flex-wrap gap-2">
-            {zones.map((zone) => (
-              <button
-                type="button"
-                key={zone.id}
-                onClick={() => setZoneId(zoneId === zone.id ? '' : zone.id)}
-                className={`rounded-full border px-3 py-1.5 text-xs font-semibold ${
-                  zoneId === zone.id
-                    ? 'border-[var(--accent)] bg-[var(--accent)] text-white'
-                    : 'border-zinc-300 text-zinc-600 dark:border-zinc-700 dark:text-zinc-300'
-                }`}>
-                {zone.name}
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
 
       <label className="text-sm">
         <span className="mb-1 block font-medium">Description</span>
