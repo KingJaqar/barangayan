@@ -63,12 +63,13 @@ export function useResidentRoute(options: {
   centerId: string | null;
   originEdgeId: string | null;
   travelMode: PilotTravelMode;
+  avoidEdgeIds: readonly string[];
   /** NetInfo says the internet is unreachable; no request is made (mode stays local). */
   internetUnreachable: boolean;
 }): ResidentRouteState {
-  const { active, pack, conditions, origin, centerId, originEdgeId, travelMode, internetUnreachable } = options;
+  const { active, pack, conditions, origin, centerId, originEdgeId, travelMode, avoidEdgeIds, internetUnreachable } = options;
   const modeSupported = travelMode === 'walking' || modePilotDigest !== null;
-  const local = useLocalRoute({ active: active && modeSupported, pack, conditions, origin, centerId, originEdgeId, travelMode });
+  const local = useLocalRoute({ active: active && modeSupported, pack, conditions, origin, centerId, originEdgeId, travelMode, avoidEdgeIds });
   const [entry, setEntry] = useState<ConnectedEntry | null>(null);
 
   const graphVersion = pack?.graph.version ?? null;
@@ -77,7 +78,8 @@ export function useResidentRoute(options: {
   const lng = origin?.lng;
   const accuracyMeters = origin?.accuracyMeters ?? null;
   const revision = origin?.revision;
-  const canRequest = !walkingPilot && modeSupported && graphVersion !== null && lat !== undefined && lng !== undefined && revision !== undefined && !internetUnreachable && SERVICE_URL.startsWith('http');
+  // Keep personal blocks on the device and prevent an unfiltered connected route replacing them.
+  const canRequest = active && avoidEdgeIds.length === 0 && !walkingPilot && modeSupported && graphVersion !== null && lat !== undefined && lng !== undefined && revision !== undefined && !internetUnreachable && SERVICE_URL.startsWith('http');
   const key = canRequest
     ? JSON.stringify([graphVersion, revision, lat, lng, accuracyMeters, centerId, originEdgeId, conditionsRevision])
     : null;

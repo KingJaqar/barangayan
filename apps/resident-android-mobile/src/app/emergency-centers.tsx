@@ -9,6 +9,7 @@ import { CentersContent } from '@/components/evacuation-centers-panel';
 import { ThemedText } from '@/components/themed-text';
 import { Spacing } from '@/constants/theme';
 import { useDeviceLocation } from '@/hooks/use-device-location';
+import { useAuth } from '@/hooks/use-auth';
 import { useEvacuationCenters } from '@/hooks/use-evacuation-centers';
 import { useProfile } from '@/hooks/use-profile';
 import { useTheme } from '@/hooks/use-theme';
@@ -23,6 +24,7 @@ export default function EmergencyCentersScreen() {
   const router = useRouter();
   const theme = useTheme();
   const { profile } = useProfile();
+  const { session } = useAuth();
   const location = useDeviceLocation(true);
   const origin = location.state.origin;
   const userPosition = useMemo<LatLng | null>(() => (origin ? { lat: origin.lat, lng: origin.lng } : null), [origin]);
@@ -57,6 +59,7 @@ export default function EmergencyCentersScreen() {
             onNearestToggle={setNearestFirst}
             userPosition={userPosition}
             location={location}
+            roadBlockOwnerId={session && !session.user.is_anonymous ? session.user.id : null}
           />
         </View>
       </View>

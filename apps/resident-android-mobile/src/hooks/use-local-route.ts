@@ -45,8 +45,9 @@ export function useLocalRoute(options: {
   centerId: string | null;
   originEdgeId: string | null;
   travelMode: PilotTravelMode;
+  avoidEdgeIds: readonly string[];
 }): LocalRouteState {
-  const { active, pack, conditions, origin, centerId, originEdgeId, travelMode } = options;
+  const { active, pack, conditions, origin, centerId, originEdgeId, travelMode, avoidEdgeIds } = options;
   // Keyed on the snapshot, not the stored wrapper: a refresh that only updates the check time
   // keeps the same snapshot and must not restart the search.
   const snapshot = conditions?.snapshot ?? null;
@@ -65,8 +66,8 @@ export function useLocalRoute(options: {
   const lng = origin?.lng;
   const accuracyMeters = origin?.accuracyMeters ?? null;
   const revision = origin?.revision;
-  const owner = useMemo(() => ({ active, pilotProblem, pack, snapshot, lat, lng, accuracyMeters, revision, centerId, originEdgeId, travelMode }),
-    [active, pilotProblem, pack, snapshot, lat, lng, accuracyMeters, revision, centerId, originEdgeId, travelMode]);
+  const owner = useMemo(() => ({ active, pilotProblem, pack, snapshot, lat, lng, accuracyMeters, revision, centerId, originEdgeId, travelMode, avoidEdgeIds }),
+    [active, pilotProblem, pack, snapshot, lat, lng, accuracyMeters, revision, centerId, originEdgeId, travelMode, avoidEdgeIds]);
   const [entry, setEntry] = useState<{ owner: typeof owner; state: LocalRouteState } | null>(null);
 
   useEffect(() => {
@@ -83,7 +84,7 @@ export function useLocalRoute(options: {
     setEntry(previous => previous?.owner === owner && previous.state.status === 'done' ? previous : { owner, state: { status: 'computing' } });
     const started = Date.now();
     // Let the destination commit before synchronous preparation; blur can cancel before it starts.
-    const request = { origin: { lat, lng, accuracyMeters, revision }, originEdgeId, centerId, avoidEdgeIds: [] };
+    const request = { origin: { lat, lng, accuracyMeters, revision }, originEdgeId, centerId, avoidEdgeIds };
     const input = { graph: pack.graph, conditions: inputs.conditions, centers: inputs.centers, request, profile: ROUTING_PROFILES['ampid-fine'] };
     const execution = { cancel: token, yieldControl: yieldToEventLoop };
     void yieldToEventLoop().then(async () => {
@@ -118,7 +119,7 @@ export function useLocalRoute(options: {
     return () => {
       token.aborted = true;
     };
-  }, [active, owner, pack, inputs, lat, lng, accuracyMeters, revision, centerId, originEdgeId, travelMode]);
+  }, [active, owner, pack, inputs, lat, lng, accuracyMeters, revision, centerId, originEdgeId, travelMode, avoidEdgeIds]);
 
   // Effects run after render; never expose an old origin/filter result in that first frame.
   return entry?.owner === owner ? entry.state : { status: active && origin !== null && pack !== null ? 'computing' : 'idle' };

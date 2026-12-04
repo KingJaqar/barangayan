@@ -232,16 +232,21 @@ describe('evacuationRouteHandler: routing', () => {
     expect(d.reportError).not.toHaveBeenCalled();
   });
 
-  it('never routes over a verified closure and reroutes on the newer snapshot', async () => {
-    const before = await success(await evacuationRouteHandler(deps())(post({ origin: ORIGIN })));
+  it('uses a deterministic replacement to the same selected center on the newer closure revision', async () => {
+    const request = { origin: ORIGIN, centerId: CIVIC };
+    const before = await success(await evacuationRouteHandler(deps())(post(request)));
     if (before.route.status !== 'ok') throw new Error(before.route.status);
     const closed = before.route.best.edgeIds[3];
     const d = deps({ conditions: vi.fn(async () => snapshot({ revision: 13, closures: [closure([closed])] })) });
-    const after = await success(await evacuationRouteHandler(d)(post({ origin: ORIGIN, minConditionsRevision: 12 })));
+    const handler = evacuationRouteHandler(d);
+    const revised = { ...request, minConditionsRevision: 12 };
+    const after = await success(await handler(post(revised)));
     if (after.route.status !== 'ok') throw new Error(after.route.status);
+    expect(after.route.best.centerId).toBe(request.centerId);
     expect(after.route.best.edgeIds).not.toContain(closed);
     expect(after.route.provenance.conditionsRevision).toBe(13);
     expect(after.route.best.distanceMeters).toBeGreaterThan(before.route.best.distanceMeters);
+    expect((await success(await handler(post(revised)))).route).toEqual(after.route);
   });
 
   it('applies local avoidance from the same graph and reports unknown avoided segments', async () => {

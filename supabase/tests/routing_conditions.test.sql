@@ -1,7 +1,7 @@
 -- R4 routing conditions (0113): authorization, forbidden writes, revisions,
 -- complete snapshots with tombstones, and graph-version mapping guards.
 begin;
-select plan(81);
+select plan(88);
 
 insert into public.barangays (id, name) values
   ('a4000000-0000-0000-0000-000000000001', 'Routing Barangay A'),
@@ -17,6 +17,10 @@ insert into public.profiles (id, barangay_id, role, full_name) values
   ('b4000000-0000-0000-0000-00000000000b', 'a4000000-0000-0000-0000-000000000002', 'admin', 'Routing Admin B'),
   ('b4000000-0000-0000-0000-00000000000c', 'a4000000-0000-0000-0000-000000000001', 'resident', 'Routing Resident A')
 on conflict (id) do update set barangay_id = excluded.barangay_id, role = excluded.role, full_name = excluded.full_name;
+
+update public.profiles set first_name='Test', last_name='Resident', house_no='1', street='Fixture Street',
+  sex='female', employment_status='student', mobile_number='09171234567', birth_date='2000-01-01'
+where id='b4000000-0000-0000-0000-00000000000c';
 
 insert into public.routing_areas (id, barangay_id, name) values
   ('test-a', 'a4000000-0000-0000-0000-000000000001', 'Routing Area A'),
@@ -90,6 +94,27 @@ select throws_ok($$ select public.publish_road_closure('test-a', 'test-a@2026-10
 select throws_ok($$ select public.publish_road_closure('test-a', 'test-a@2026-10-12#aaaaaaaaaaaa', array['e1'], array['r1'], '{"type":"MultiLineString","coordinates":[[[121.11,14.68],[121.111,14.68]]]}', 'L', 'R', now() + interval '1 hour') $$,
   '22023', null, 'Observation time cannot be in the future');
 
+-- The incident review is separate from the publication that modifies routing.
+create temporary table r4_before_report on commit drop as
+select (public.get_routing_conditions_snapshot('test-a') - 'generatedAt') as snapshot;
+grant select on r4_before_report to authenticated;
+set local request.jwt.claim.sub = 'b4000000-0000-0000-0000-00000000000c';
+insert into public.incidents (id, barangay_id, reporter_id, title, location) values
+  ('f4000000-0000-0000-0000-000000000001', 'a4000000-0000-0000-0000-000000000001',
+   'b4000000-0000-0000-0000-00000000000c', 'Synthetic road report', '{"lat":14.68,"lng":121.11}');
+select is((select status from public.incidents where id = 'f4000000-0000-0000-0000-000000000001'), 'open', 'Resident report enters review as open');
+select is(public.get_routing_conditions_snapshot('test-a') - 'generatedAt', (select snapshot from r4_before_report),
+  'An unverified report leaves the shared conditions unchanged');
+select throws_ok($$ select public.publish_road_closure('test-a', 'test-a@2026-10-12#aaaaaaaaaaaa', array['w1:1-2'], array['r1'], '{"type":"MultiLineString","coordinates":[[[121.11,14.68],[121.111,14.68]]]}', 'L', 'R', now()) $$,
+  '42501', null, 'A resident cannot turn a report into a shared closure');
+select is(public.get_routing_conditions_snapshot('test-a') - 'generatedAt', (select snapshot from r4_before_report),
+  'Denied publication leaves the shared conditions unchanged');
+set local request.jwt.claim.sub = 'b4000000-0000-0000-0000-00000000000a';
+select public.update_incident_status('f4000000-0000-0000-0000-000000000001', 'in_progress');
+select is((select status from public.incidents where id = 'f4000000-0000-0000-0000-000000000001'), 'in_progress', 'The authorized reviewer can advance the incident');
+select is(public.get_routing_conditions_snapshot('test-a') - 'generatedAt', (select snapshot from r4_before_report),
+  'Incident review still leaves shared conditions unchanged');
+
 create temporary table r4_ids (name text primary key, id uuid, revision bigint) on commit drop;
 grant all on r4_ids to authenticated, anon;
 insert into r4_ids
@@ -99,6 +124,8 @@ select 'closure1', (r->>'id')::uuid, (r->>'revision')::bigint
           '{"type":"MultiLineString","coordinates":[[[121.110,14.680],[121.111,14.680]],[[121.111,14.680],[121.112,14.680]]]}',
           '  Luna Street  ', 'Knee-deep flooding', now() - interval '20 minutes') as r) s;
 select is((select revision from r4_ids where name = 'closure1'), (select revision from public.routing_areas where id = 'test-a'), 'Publication returns the new area revision');
+select is((select revision from r4_ids where name = 'closure1'), (select (snapshot->>'revision')::bigint + 1 from r4_before_report),
+  'Verified publication advances the pre-report revision exactly once');
 select is((select label from public.road_closures where id = (select id from r4_ids where name = 'closure1')), 'Luna Street', 'Label is trimmed');
 select ok((select observed_at < published_at from public.road_closures where id = (select id from r4_ids where name = 'closure1')), 'Observation time is kept separate from publication time');
 select is((select count(*)::int from public.admin_audit_log where entity_type = 'road_closure' and entity_id = (select id from r4_ids where name = 'closure1')), 1, 'Publication is written to the admin audit log');

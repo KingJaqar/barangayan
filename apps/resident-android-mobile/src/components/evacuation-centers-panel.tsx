@@ -25,6 +25,7 @@ import { OfflineRouteCard } from '@/components/offline-route-card';
 import { useResidentRoute } from '@/hooks/use-resident-route';
 import { RainfallAdvisory } from '@/components/drrm/rainfall-advisory';
 import { useOfflineRouting } from '@/hooks/use-offline-routing';
+import { usePersonalRoadBlocks } from '@/hooks/use-personal-road-blocks';
 import { useAppForeground } from '@/hooks/use-app-foreground';
 import { modePilotDigest, walkingPilot } from '@/lib/walking-pilot';
 import type { LatLng, LocationAction, MapLngLat, MapMarker, MapRouteSet } from '@barangayan/shared';
@@ -58,6 +59,7 @@ export function CentersContent({
   userPosition,
   location,
   residentIdentity,
+  roadBlockOwnerId = null,
   resident = false,
 }: {
   theme: ReturnType<typeof useTheme>;
@@ -72,6 +74,7 @@ export function CentersContent({
   userPosition: LatLng | null;
   location: ReturnType<typeof useDeviceLocation>;
   residentIdentity?: { initial: string; photoUrl?: string | null };
+  roadBlockOwnerId?: string | null;
   resident?: boolean;
 }) {
   const boundary = useAmpid1Boundary();
@@ -222,6 +225,8 @@ export function CentersContent({
   // The installed routing pack and verified closures support routing offline.
   const routing = useOfflineRouting(routeActive);
   const { pack, conditions } = routing.state;
+  const personalBlocks = usePersonalRoadBlocks(routeActive, roadBlockOwnerId, pack?.graph ?? null);
+  const [showAvoidance, setShowAvoidance] = useState(false);
   const netInfo = useNetInfo();
   // Online tiles only when the internet is known to be reachable; offline, the pack's vector
   // roads are the basemap and no tile requests are made.
@@ -234,13 +239,14 @@ export function CentersContent({
       ? segmentChoice.edgeId
       : null;
   const { route, mode: routeSource, connectedFailure, connectedPending, ranking } = useResidentRoute({
-    active: routeActive && (!walkingPilot || selectedCenterId === null || selectedCenterListed),
+    active: routeActive && personalBlocks.ready && (!walkingPilot || selectedCenterId === null || selectedCenterListed),
     pack,
     conditions,
     origin,
     centerId: selectedCenterId,
     originEdgeId,
     travelMode,
+    avoidEdgeIds: personalBlocks.ids,
     internetUnreachable: netInfo.isInternetReachable === false,
   });
   const ranked = selectedCenterListed && route.status === 'done' && 'paths' in route.result &&
@@ -249,6 +255,13 @@ export function CentersContent({
     && route.result.best.centerId === selectedCenterId && ('paths' in route.result ? ranked !== null : travelMode === 'walking')
     ? route.result.best
     : null;
+  const avoidableSegments = showAvoidance && pack && bestRoute
+    ? bestRoute.edgeIds.flatMap((id, index) => {
+        const edgeIndex = pack.graph.edgeIndex.get(id);
+        const edge = edgeIndex === undefined ? undefined : pack.graph.edges[edgeIndex];
+        return edge ? [{ id, label: `${index + 1}. ${edge.name ?? 'Unnamed segment'} · ${Math.round(edge.lengthMeters)} m` }] : [];
+      })
+    : [];
   const routePoints = useMemo<LatLng[] | null>(
     () => (bestRoute ? bestRoute.geometry.map(([lng, lat]) => ({ lat, lng })) : null),
     [bestRoute],
@@ -639,6 +652,39 @@ export function CentersContent({
               {ranked?.status === 'ok' && routeSet.routes.length < 3 ? <ThemedText type="small">Only {routeSet.routes.length} eligible {routeSet.routes.length === 1 ? 'route' : 'routes'} to this center.</ThemedText> : null}
             </View>
           ) : null}
+          {personalBlocks.enabled && (bestRoute?.edgeIds.length || personalBlocks.ids.length > 0 || personalBlocks.error || (selectedCenterId !== null && !personalBlocks.ready)) ? (
+            <View style={[styles.rankedCard, { backgroundColor: theme.resident.card, borderColor: theme.resident.border }]}>
+              {personalBlocks.error ? <ThemedText type="small" accessibilityLiveRegion="polite">{personalBlocks.error}</ThemedText> : null}
+              {!personalBlocks.ready && !personalBlocks.error ? <ThemedText type="small" accessibilityLiveRegion="polite">
+                {personalBlocks.saving ? 'Updating your avoided segments…' : 'Loading your avoided segments…'}
+              </ThemedText> : null}
+              {personalBlocks.error && !personalBlocks.ready && !personalBlocks.saving ? (
+                <Pressable accessibilityRole="button" onPress={personalBlocks.reload} style={styles.avoidanceAction}>
+                  <ThemedText type="smallBold" style={{ color: theme.resident.accentText }}>Retry loading avoided segments</ThemedText>
+                </Pressable>
+              ) : null}
+              {personalBlocks.ready && bestRoute && bestRoute.edgeIds.length > 0 ? (
+                <Pressable accessibilityRole="button" accessibilityState={{ expanded: showAvoidance }}
+                  onPress={() => setShowAvoidance(value => !value)} style={styles.avoidanceAction}>
+                  <ThemedText type="smallBold" style={{ color: theme.resident.accentText }}>Avoid a segment on this route</ThemedText>
+                </Pressable>
+              ) : null}
+              {avoidableSegments.map(segment => (
+                <Pressable key={segment.id} accessibilityRole="button" accessibilityLabel={`Avoid segment ${segment.label}`}
+                  onPress={() => { personalBlocks.avoid(segment.id); setShowAvoidance(false); }} style={styles.avoidanceAction}>
+                  <ThemedText type="small">{segment.label}</ThemedText>
+                </Pressable>
+              ))}
+              {!personalBlocks.saving && (personalBlocks.ids.length > 0 || (personalBlocks.error && !personalBlocks.ready)) ? (
+                <Pressable accessibilityRole="button" onPress={personalBlocks.clear} style={styles.avoidanceAction}>
+                  <ThemedText type="smallBold" style={{ color: theme.resident.accentText }}>Clear my avoided segments</ThemedText>
+                </Pressable>
+              ) : null}
+              {showAvoidance || personalBlocks.ids.length > 0 ? <ThemedText type="small" themeColor="textSecondary">
+                {personalBlocks.ids.length > 0 ? `${personalBlocks.ids.length} avoided on this device. ` : ''}This only affects your routes.
+              </ThemedText> : null}
+            </View>
+          ) : null}
         </ScrollView>
       </View>
       {controls}
@@ -752,6 +798,7 @@ const styles = StyleSheet.create({
   zoomDivider: { width: StyleSheet.hairlineWidth, height: 20 },
   action: { minWidth: 44, minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingHorizontal: 8 },
   rankedCard: { borderWidth: 1, borderRadius: 16, paddingHorizontal: Spacing.three, paddingVertical: Spacing.two },
+  avoidanceAction: { minHeight: 44, justifyContent: 'center' },
   centerPages: { alignItems: 'flex-start' },
   travelModes: { flexDirection: 'row', alignItems: 'center' },
   travelModeButton: { width: 44, height: 44, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },

@@ -309,84 +309,41 @@ on conflict (id) do nothing;
 -- trigger that fired on the auth.users INSERT above. No manual insert needed.
 
 -- ============================================================================
--- Sample evacuation centers for Barangay Ampid I (matching the Emergency & DRRM
--- Centers tab design). Coordinates are approximate real locations in San Mateo.
+-- Ampid I evacuation-center roster from the barangay interview and map review.
+-- Availability stays unknown for fresh local installs until staff confirm it.
 -- ============================================================================
 insert into public.evacuation_centers
-  (id, barangay_id, name, address, position, capacity, current_occupancy,
-   is_active, contact_number, facilities, verified, created_at, updated_at)
+  (id, barangay_id, name, address, position, pin_color, verified)
 values
+  (
+    '016a61cc-561a-4efe-b5f7-1ce74c6fe69f',
+    '00000000-0000-0000-0000-000000000001',
+    'Ampid I Barangay Basketball / Covered Court',
+    'Barangay Hall compound, J.F. Diaz Avenue, Ampid I, San Mateo, Rizal',
+    '{"lat":14.681141,"lng":121.11935}'::jsonb, '#0F6E5B', false
+  ),
   (
     '00000000-0000-0000-0000-00000000c001',
     '00000000-0000-0000-0000-000000000001',
-    'Ampid 1 Elementary',
-    'General Luna St, Ampid 1, San Mateo',
-    '{"lat": 14.684583, "lng": 121.112071}'::jsonb,
-    1000,
-    450,
-    true,
-    '(02) 8123-4501',
-    array['medical_desk', 'pet_friendly'],
-    true,
-    now(),
-    now()
+    'Ampid I Elementary School, Santa Maria Subdivision',
+    'Jupiter Street, Santa Maria Subdivision, Ampid I, San Mateo, Rizal',
+    '{"lat":14.67774,"lng":121.116886}'::jsonb, '#1D4ED8', true
   ),
   (
-    '00000000-0000-0000-0000-00000000c002',
+    '00000000-0000-0000-0000-00000000c005',
     '00000000-0000-0000-0000-000000000001',
-    'San Mateo Civic Center',
-    'Kambal Rd, Guitnang Bayan 2',
-    '{"lat": 14.683500, "lng": 121.115500}'::jsonb,
-    2000,
-    1640,
-    true,
-    '(02) 8123-4502',
-    array['generator'],
-    true,
-    now(),
-    now()
+    'Sunnyville 4 Ynares Multipurpose / Covered Court',
+    'Sunnyville 4, Ampid I, San Mateo, Rizal',
+    '{"lat":14.6787895,"lng":121.1202047}'::jsonb, '#B45309', false
   ),
   (
-    '00000000-0000-0000-0000-00000000c003',
+    '00000000-0000-0000-0000-00000000c006',
     '00000000-0000-0000-0000-000000000001',
-    'Dulong Bayan Covered Court',
-    'Gen. Luna St, Dulong Bayan 1',
-    '{"lat": 14.682000, "lng": 121.114000}'::jsonb,
-    800,
-    800,
-    true,
-    '(02) 8123-4503',
-    array[]::text[],
-    true,
-    now(),
-    now()
-  ),
-  (
-    '00000000-0000-0000-0000-00000000c004',
-    '00000000-0000-0000-0000-000000000001',
-    'Malanday National High School',
-    'P. Zamora St, Malanday',
-    '{"lat": 14.681000, "lng": 121.113000}'::jsonb,
-    800,
-    120,
-    true,
-    '(02) 8123-4504',
-    array[]::text[],
-    true,
-    now(),
-    now()
+    'Zone 6 Court / Multipurpose Site, Kalayaan',
+    '3rd Street, Zone 6, Kalayaan, Ampid I, San Mateo, Rizal',
+    '{"lat":14.6847098,"lng":121.1144731}'::jsonb, '#7E22CE', false
   )
- on conflict (id) do update set
-  name         = excluded.name,
-  address      = excluded.address,
-  position     = excluded.position,
-  capacity     = excluded.capacity,
-  current_occupancy = excluded.current_occupancy,
-  is_active    = excluded.is_active,
-  contact_number = excluded.contact_number,
-  facilities   = excluded.facilities,
-  verified     = excluded.verified,
-  updated_at   = now();
+on conflict (id) do nothing;
 
 -- ============================================================================
 -- Sample incidents — realistic data for dev/demo so the Reports feed and the
@@ -477,7 +434,7 @@ insert into public.evacuation_center_checkins
 values
   (
     '00000000-0000-0000-0000-00000000b001',
-    '00000000-0000-0000-0000-00000000c002',
+    '016a61cc-561a-4efe-b5f7-1ce74c6fe69f',
     '00000000-0000-0000-0000-000000000010',
     '00000000-0000-0000-0000-000000000001',
     now() - interval '2 hours',
@@ -493,7 +450,7 @@ values
   ),
   (
     '00000000-0000-0000-0000-00000000b003',
-    '00000000-0000-0000-0000-00000000c003',
+    '00000000-0000-0000-0000-00000000c005',
     '00000000-0000-0000-0000-000000000010',
     '00000000-0000-0000-0000-000000000001',
     now() - interval '1 day',
@@ -875,8 +832,8 @@ values
     null,
     true,
     now() - interval '2 hours',
-    '00000000-0000-0000-0000-00000000c002',
-    'San Mateo Civic Center',
+    '016a61cc-561a-4efe-b5f7-1ce74c6fe69f',
+    'Ampid I Barangay Basketball / Covered Court',
     0
   ),
   (

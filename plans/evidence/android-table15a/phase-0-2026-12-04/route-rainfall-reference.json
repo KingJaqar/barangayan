@@ -1,0 +1,48 @@
+{
+  "graphVersion": "ampid-1@2026-10-12#fc7101b6227d",
+  "graphSha256": "e291ec6fa36a9f9d79154403e600a71aa1ca17ce5a2f1f9c7e8f6004c5ddc679",
+  "mode": "walking",
+  "routingProfile": "ampid-fine",
+  "conditionsRevision": 5,
+  "closedEdgeIds": [],
+  "originNodeId": "n10134165449",
+  "centerId": "11111111-1111-4111-8111-111111111111",
+  "entranceNodeId": "n10134165446",
+  "weatherCases": [
+    {
+      "case": "rainfall-zero",
+      "level": 0
+    },
+    {
+      "case": "rainfall-yellow",
+      "level": 1
+    },
+    {
+      "case": "rainfall-orange",
+      "level": 2
+    },
+    {
+      "case": "rainfall-red",
+      "level": 3
+    },
+    {
+      "case": "rainfall-forecast",
+      "level": 2
+    },
+    {
+      "case": "rainfall-missing",
+      "level": null
+    }
+  ],
+  "paths": [
+    {
+      "rank": 1,
+      "edgeIds": [
+        "w1107587850:10134165446-10134165449"
+      ],
+      "distanceMeters": 131.34,
+      "cost": 131.34
+    }
+  ],
+  "comparison": "Complete route result identical for each of six file-backed advisory inputs."
+}

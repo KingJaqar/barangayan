@@ -112,6 +112,7 @@ export default function EmergencyInfoScreen() {
             userPosition={userPosition}
             location={location}
             residentIdentity={mapResidentIdentity}
+            roadBlockOwnerId={session && !session.user.is_anonymous ? session.user.id : null}
           />
         </Animated.View>
       ) : (

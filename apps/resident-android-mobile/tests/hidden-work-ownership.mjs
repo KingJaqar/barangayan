@@ -71,7 +71,7 @@ try {
       slaCalls: [], slaPending: [], hold: false, failure: false, malformed: false, at: '2026-10-23T00:15:00Z',
       request: { timing_model: 'agency_minutes_v1', sla_state: 'running', target_minutes_snapshot: 30, created_at: '2026-10-23T00:00:00Z', accepted_at: '2026-10-23T00:00:00Z', ready_at: null, released_at: null, cancelled_at: null },
       routeActive: false, compilations: 0, localJobs: [], connectedCalls: [],
-      routeOptions: { pack: { graph: { version: 'graph-a' } }, conditions: { snapshot: { revision: 1 } }, origin: { lat: 14.68, lng: 121.11, accuracyMeters: 5, revision: 1 }, centerId: 'center-a', originEdgeId: null, travelMode: 'walking', internetUnreachable: false },
+      routeOptions: { pack: { graph: { version: 'graph-a' } }, conditions: { snapshot: { revision: 1 } }, origin: { lat: 14.68, lng: 121.11, accuracyMeters: 5, revision: 1 }, centerId: 'center-a', originEdgeId: null, travelMode: 'walking', avoidEdgeIds: [], internetUnreachable: false },
       intervals: new Map(),
     };
     const start = window.setInterval, stop = window.clearInterval;
@@ -172,6 +172,18 @@ try {
   await page.waitForFunction(() => window.fx.routeState.route.status === 'failed');
   passed.push('connected timeout uses existing bounded backoff; solver rejection becomes an explicit failure state');
   passed.push('routing blur/background cancels local and connected work; hidden input changes do no preparation; current inputs resume once and reject obsolete results');
+
+  const connectedBeforeBlock = await page.evaluate(() => window.fx.connectedCalls.length);
+  await page.evaluate(() => {
+    window.fx.routeOptions = { ...window.fx.routeOptions, avoidEdgeIds: ['private-segment'] };
+    window.render();
+  });
+  await page.clock.runFor(1);
+  await page.waitForFunction(() => window.fx.localJobs.at(-1).input.request.avoidEdgeIds[0] === 'private-segment');
+  assert.equal(await page.evaluate(() => window.fx.connectedCalls.at(-1).call.signal.aborted), true);
+  assert.equal(await page.evaluate(() => window.fx.connectedCalls.length), connectedBeforeBlock);
+  assert.equal(await page.evaluate(() => window.fx.routeState.route.status), 'computing');
+  passed.push('personal block replaces the previous route owner, reaches the local solver, and stays out of connected requests');
 
   const before = await page.evaluate(() => ({...window.fx.commits}));
   for (const next of ['/services','/drrm','/maps','/health','/reports','/home']) await patch({path:next});

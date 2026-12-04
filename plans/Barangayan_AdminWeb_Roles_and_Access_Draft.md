@@ -41,3 +41,51 @@ The Administrator and Barangay Captain can manage the permissions of any staff a
 | Actions allowed per screen | Read, Create, Edit, Update, Delete, Restore | An inherited screen starts with the role’s default actions. For any allowed screen, the permission editor can add or remove actions supported by that screen. A newly added screen starts with Read, and other supported actions are granted explicitly. Removing a screen removes all its effective actions. |
 
 Show the effective screen and action list before saving a permission change. Changing the assigned role loads the new role defaults. The permission editor can reapply any needed custom screens or actions before saving. Returning screen access to Default clears the screen overrides. The permission editor can separately reset a screen’s actions to their role defaults.
+
+## Default actions by screen
+
+These are the proposed role defaults before any account overrides. **All supported actions** includes Read, Create, Edit, Update, Delete, and Restore where the screen and record type support them.
+
+### Administrator, Barangay Captain, Kagawad, and SK Chairman
+
+| Screen | Administrator | Barangay Captain | Kagawad | SK Chairman |
+| --- | --- | --- | --- | --- |
+| Services | All supported actions | All supported actions | No access | No access |
+| Announcements | All supported actions | All supported actions | Read | Read |
+| Requests | All supported actions | All supported actions | No access | No access |
+| Transactions | All supported actions | All supported actions | No access | No access |
+| Resident directory | All supported actions | All supported actions | No access | No access |
+| Incident reports | All supported actions | All supported actions | Read, Update assigned reports | No access |
+| Incident map | Read | Read | Read assigned incidents | No access |
+| Health | All supported actions | All supported actions | Read for assigned committee | No access |
+| Medical Applicants | Read, Edit, Update, Delete, Restore | Read, Edit, Update, Delete, Restore | Read for assigned committee | No access |
+| Hub | All supported actions | All supported actions | Read, Create, Edit, Update with Hub assignment | No access |
+| Evacuation Centers | All supported actions | All supported actions | Read, Update with DRRM assignment | No access |
+| Evacuation Routing | Read, Create, Edit, Update | Read, Create, Edit, Update | Read, Create, Update with DRRM assignment | No access |
+| Emergency QR | Read, Create, Edit, Update | Read, Create, Edit, Update | No access | No access |
+| Households & Residents | All supported actions | All supported actions | No access | No access |
+
+### Secretary, Treasurer, Barangay Health Worker, and Tanod
+
+| Screen | Secretary | Treasurer | Barangay Health Worker | Tanod |
+| --- | --- | --- | --- | --- |
+| Services | Read | No access | No access | No access |
+| Announcements | No access | No access | No access | No access |
+| Requests | Read, Update | No access | No access | No access |
+| Transactions | No access | Read, Update | No access | No access |
+| Resident directory | Read, Edit, Update | No access | No access | No access |
+| Incident reports | Read, Update | No access | No access | Read, Create, Update for assigned reports |
+| Incident map | Read | No access | No access | Read assigned incidents |
+| Health | No access | No access | Read, Create, Edit, Update | No access |
+| Medical Applicants | No access | No access | Read, Update | No access |
+| Hub | No access | No access | No access | No access |
+| Evacuation Centers | No access | No access | No access | Read |
+| Evacuation Routing | No access | No access | No access | No access |
+| Emergency QR | No access | No access | No access | Read, Create check-ins for assigned center |
+| Households & Residents | Read, Edit | No access | No access | No access |
+
+
+- **Requests and Transactions.** The Secretary updates document-request status. The Treasurer updates payment status only to record confirmed pay-at-pickup collections.
+- **Incidents and emergency operations.** The Tanod creates field notes and marks assigned incidents In Progress. A Kagawad can update assigned incident records, manage Hub content, update center availability, or publish road conditions only when granted the duty for that operation. Health and Medical Applicants access for a Kagawad is limited to records needed for the assigned committee’s oversight.
+- **Emergency QR.** For a Tanod, Create means recording an arrival at the assigned center. Generating or changing a center’s QR code is a separate action from logging an arrival.
+- **Restore.** Restore applies to eligible records in the Archives workflow. An account needs the relevant record permission and access to Archives to use that workflow.

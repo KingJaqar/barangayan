@@ -12,6 +12,7 @@ fs.mkdirSync(out,{recursive:true});
 // Real Centers, shell, native wrapper and bundled Leaflet. Location/routing/native
 // adapters are synthetic; this is supplementary evidence, never Android qualification.
 const mocks={
+ '@react-native-async-storage/async-storage':`export default {getItem:async key=>window.fixture.storage[key]??null,setItem:async(key,value)=>{window.fixture.storage[key]=value}};`,
  'expo-image':`import React from 'react';import {Image as WebImage} from 'react-native-web';export const Image=({source,style})=><WebImage source={{uri:source}} style={style}/>;`,
  '@/global.css':'',
  '@/lib/walking-pilot': `export let walkingPilot=false, modePilotDigest=null;
@@ -45,7 +46,7 @@ mocks['react-native-webview']=mocks['react-native-webview']
 mocks['react-native']=mocks['react-native'].replace('window.fixture.durations.push(o.duration);return A.timing','window.fixture.durations.push(o.duration);(window.fixture.nativeTimings??=[]).push({duration:o.duration,useNativeDriver:o.useNativeDriver,isInteraction:o.isInteraction});return A.timing');
 mocks['react-native']=mocks['react-native'].replace('export const AppState={...S,', "export const AppState={...S,currentState:'active',");
 mocks['react-native']=mocks['react-native'].replace('export const Animated={...A,timing:',`export const Animated={...A,View:React.forwardRef(({accessibilityElementsHidden,importantForAccessibility,...p},r)=><A.View {...p} ref={r} aria-hidden={accessibilityElementsHidden}/>),ScrollView:React.forwardRef(({accessibilityElementsHidden,importantForAccessibility,...p},r)=><A.ScrollView {...p} ref={r} aria-hidden={accessibilityElementsHidden}/>),timing:`);
-await build({stdin:{contents:`import React,{useState}from'react';import{createRoot}from'react-dom/client';import{CentersContent}from'${root}/components/evacuation-centers-panel.tsx';import{EmergencyMapHeaderProvider}from'@/hooks/use-emergency-map-header';import ResidentTabs from'${root}/components/app-tabs.tsx';import{FloatingTabLayoutProvider,useFloatingTabLayout}from'${root}/hooks/use-floating-tab-layout.tsx';import{useTheme}from'${root}/hooks/use-theme.ts';let generation=0;const root=createRoot(document.getElementById('root'));function Harness(){const[view,setView]=useState('list');const[nearest,setNearest]=useState(true);const theme=useTheme();const layout=useFloatingTabLayout();window.fixture.navHidden=layout.mapNavHidden;return <><div style={{display:'flex',flexDirection:'column',flex:1,minHeight:0,padding:'16px 24px',backgroundColor:theme.background}}><CentersContent resident={!window.fixture.public} theme={theme} centers={window.fixture.centers} isLoading={window.fixture.loading} error={window.fixture.error} refetch={()=>window.fixture.actions.push(['retry'])} view={view} onViewChange={setView} nearestFirst={nearest} onNearestToggle={setNearest} userPosition={window.fixture.location.origin} residentIdentity={window.fixture.residentIdentity} location={{state:window.fixture.location,locate:()=>window.fixture.actions.push(['locate']),cancel:()=>window.fixture.actions.push(['cancel']),confirm:()=>window.fixture.actions.push(['confirm']),reject:()=>window.fixture.actions.push(['reject']),openSettings:()=>window.fixture.actions.push(['settings'])}}/></div>{window.fixture.public?null:<ResidentTabs/>}</>};window.render=(remount=false)=>{if(remount)generation++;root.render(window.fixture.public?<Harness key={generation}/>:<FloatingTabLayoutProvider key={generation}><EmergencyMapHeaderProvider><Harness/></EmergencyMapHeaderProvider></FloatingTabLayoutProvider>)};window.render();`,resolveDir:app,loader:'tsx'},bundle:true,loader:{'.gif':'dataurl'},define:{global:'globalThis',__DEV__:'true','process.env.EXPO_PUBLIC_RAINFALL_ADVISORY_URL':JSON.stringify(rainfallUrl)},format:'iife',platform:'browser',outfile:path.join(out,'bundle.js'),jsx:'automatic',plugins:[{name:'adapters',setup(b){b.onResolve({filter:/.*/},a=>{if(Object.hasOwn(mocks,a.path))return{path:a.path,namespace:'adapter'};if(a.path.startsWith('@/'))return{path:path.join(app,'src',a.path.slice(2))+(fs.existsSync(path.join(app,'src',a.path.slice(2))+'.tsx')?'.tsx':'.ts')}});b.onLoad({filter:/.*/,namespace:'adapter'},a=>({contents:mocks[a.path],loader:'tsx',resolveDir:app}))}}]});
+await build({stdin:{contents:`import React,{useState}from'react';import{createRoot}from'react-dom/client';import{CentersContent}from'${root}/components/evacuation-centers-panel.tsx';import{EmergencyMapHeaderProvider}from'@/hooks/use-emergency-map-header';import ResidentTabs from'${root}/components/app-tabs.tsx';import{FloatingTabLayoutProvider,useFloatingTabLayout}from'${root}/hooks/use-floating-tab-layout.tsx';import{useTheme}from'${root}/hooks/use-theme.ts';let generation=0;const root=createRoot(document.getElementById('root'));function Harness(){const[view,setView]=useState('list');const[nearest,setNearest]=useState(true);const theme=useTheme();const layout=useFloatingTabLayout();window.fixture.navHidden=layout.mapNavHidden;return <><div style={{display:'flex',flexDirection:'column',flex:1,minHeight:0,padding:'16px 24px',backgroundColor:theme.background}}><CentersContent resident={!window.fixture.public} theme={theme} centers={window.fixture.centers} isLoading={window.fixture.loading} error={window.fixture.error} refetch={()=>window.fixture.actions.push(['retry'])} view={view} onViewChange={setView} nearestFirst={nearest} onNearestToggle={setNearest} userPosition={window.fixture.location.origin} residentIdentity={window.fixture.residentIdentity} roadBlockOwnerId={window.fixture.roadBlockOwnerId} location={{state:window.fixture.location,locate:()=>window.fixture.actions.push(['locate']),cancel:()=>window.fixture.actions.push(['cancel']),confirm:()=>window.fixture.actions.push(['confirm']),reject:()=>window.fixture.actions.push(['reject']),openSettings:()=>window.fixture.actions.push(['settings'])}}/></div>{window.fixture.public?null:<ResidentTabs/>}</>};window.render=(remount=false)=>{if(remount)generation++;root.render(window.fixture.public?<Harness key={generation}/>:<FloatingTabLayoutProvider key={generation}><EmergencyMapHeaderProvider><Harness/></EmergencyMapHeaderProvider></FloatingTabLayoutProvider>)};window.render();`,resolveDir:app,loader:'tsx'},bundle:true,loader:{'.gif':'dataurl'},define:{global:'globalThis',__DEV__:'true','process.env.EXPO_PUBLIC_RAINFALL_ADVISORY_URL':JSON.stringify(rainfallUrl)},format:'iife',platform:'browser',outfile:path.join(out,'bundle.js'),jsx:'automatic',plugins:[{name:'adapters',setup(b){b.onResolve({filter:/.*/},a=>{if(Object.hasOwn(mocks,a.path))return{path:a.path,namespace:'adapter'};if(a.path.startsWith('@/'))return{path:path.join(app,'src',a.path.slice(2))+(fs.existsSync(path.join(app,'src',a.path.slice(2))+'.tsx')?'.tsx':'.ts')}});b.onLoad({filter:/.*/,namespace:'adapter'},a=>({contents:mocks[a.path],loader:'tsx',resolveDir:app}))}}]});
 const browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE??'C:/Program Files/BraveSoftware/Brave-Browser/Application/brave.exe'});
 const page=await browser.newPage({viewport:{width:400,height:844},hasTouch:true}),diagnostics=[],passed=[];
 page.on('pageerror',e=>diagnostics.push(`${passed.at(-1)}: ${e.stack??e.message}`));page.on('console',m=>{if(['warning','error'].includes(m.type()))diagnostics.push(m.text())});
@@ -138,6 +139,13 @@ try{
  assert.equal(await mapReadyCard.count(),0);
  await setLocationButton.click();
  await mapReadyCard.getByText('Your location is set',{exact:true}).waitFor();
+ await mapReadyCard.getByRole('button',{name:'Refresh',exact:true}).click();
+ assert.deepEqual(await page.evaluate(()=>window.fixture.actions.at(-1)),['locate']);
+ await render({location:{...idleLocation,status:'locating',activeRequestId:1,origin:readyFix}});
+ await page.getByTestId('location-search-status').getByRole('button',{name:'Stop',exact:true}).waitFor();
+ assert.equal(await mapReadyCard.count(),0);
+ await render({location:{...idleLocation,status:'ready',origin:readyFix}});
+ await mapReadyCard.getByRole('button',{name:'Refresh',exact:true}).waitFor();
  await setLocationButton.click();
  await mapReadyCard.waitFor({state:'detached'});
  passed.push('the location card starts hidden and toggles in both states; its indicator changes from red to green after a fix');
@@ -341,15 +349,20 @@ try{
  const cachedLocation=await page.evaluate(()=>({...window.fixture.location,status:'confirmation-required',origin:null,pending:{fix:{lat:14.678,lng:121.118,accuracyMeters:15,deviceTimestamp:Date.now()-60_000,receivedAt:Date.now(),source:'last-known'},concerns:['last-known']}}));
  await render({location:cachedLocation});
  await page.getByRole('button',{name:'Open settings',exact:true}).waitFor({state:'hidden'});
- await page.getByText(/This is your last known location/).waitFor();
+ await page.getByText('Last known location',{exact:true}).waitFor();
  assert.equal(await page.evaluate(()=>window.fixture.routeOptions.origin),null);
  passed.push('actual location-status pending/poor accuracy confirmation, rejection and denied-permission recovery actions');
  await page.getByRole('tab',{name:'Map',exact:true}).click();
  await page.getByRole('button',{name:'View Synthetic unknown-capacity center on map',exact:true,includeHidden:true}).waitFor({state:'detached'});
- await page.getByRole('button',{name:'Use this location',exact:true}).click();
+ const confirmCard=page.getByTestId('location-confirmation-status');
+ assert.equal(await confirmCard.getByTestId('location-search-loader').count(),0);
+ await render({location:{...cachedLocation,activeRequestId:1}});
+ await confirmCard.getByTestId('location-search-loader').waitFor();
+ assert.equal((await confirmCard.boundingBox()).height,48);
+ await confirmCard.getByRole('button',{name:'Use this location',exact:true}).click();
  assert.deepEqual(await page.evaluate(()=>window.fixture.actions.at(-1)),['confirm']);
  await unsetLocationButton.click();
- await page.getByText(/This is your last known location/).waitFor({state:'hidden'});
+ await page.getByText('Last known location',{exact:true}).waitFor({state:'hidden'});
  const searchCard=page.getByTestId('location-search-status');
  const loader=page.getByTestId('location-search-loader');
  const locatingState={...cachedLocation,status:'locating',pending:null,activeRequestId:1,slow:false};
@@ -409,7 +422,7 @@ try{
  assert.deepEqual(await page.evaluate(()=>window.fixture.actions.at(-1)),['locate']);
  await render({location:cachedLocation,reduced:false});
  await timeoutCard.waitFor({state:'detached'});
- await page.getByText(/This is your last known location/).waitFor();
+ await page.getByText('Last known location',{exact:true}).waitFor();
  passed.push('matching 48px unset, searching, and timeout pills; Stop, centered bottom GIF, and reduced motion');
  await page.evaluate(()=>{
   const edge={id:'edge-1',from:'a',to:'b',geometry:[[121.118,14.678],[121.119,14.679]],lengthMeters:100,name:'Synthetic road',pedestrianAccess:'both',stairs:false,bridge:false,sourceRef:'synthetic'};
@@ -647,6 +660,25 @@ try{
  await render({route:result('car',[],'no_route_within_coverage')});
  await page.getByText(/^No open route for Car/).waitFor();
  await frame().locator('.route-rank').first().waitFor({state:'detached'});
+ await page.evaluate(()=>{
+  const graph=window.fixture.routingState.pack.graph;
+  graph.edges=[...graph.edges,{...graph.edges[0],id:'121.113',name:'Fixture branch'}];
+  graph.edgeIndex=new Map(graph.edges.map((edge,index)=>[edge.id,index]));
+ });
+ await walkTab.click();
+ await render({route:walking,roadBlockOwnerId:'resident-a'});
+ await page.getByRole('button',{name:'Avoid a segment on this route'}).click();
+ await page.getByRole('button',{name:/Avoid segment .*Fixture branch/}).click();
+ await page.waitForFunction(()=>window.fixture.routeOptions.avoidEdgeIds[0]==='121.113');
+ assert.equal(await page.evaluate(()=>window.fixture.routeOptions.centerId),centers[0].id);
+ await render({roadBlockOwnerId:'resident-b'});
+ await page.waitForFunction(()=>window.fixture.routeOptions.active&&window.fixture.routeOptions.avoidEdgeIds.length===0);
+ await render({roadBlockOwnerId:'resident-a'},true);
+ await page.getByRole('button',{name:'View Synthetic unknown-capacity center on map'}).click();
+ await page.waitForFunction(()=>window.fixture.routeOptions.active&&window.fixture.routeOptions.avoidEdgeIds[0]==='121.113');
+ await page.getByRole('button',{name:'Clear my avoided segments'}).click();
+ await page.waitForFunction(()=>window.fixture.routeOptions.active&&window.fixture.routeOptions.avoidEdgeIds.length===0);
+ passed.push('personal avoidance keeps the destination, survives remount for the same account, stays absent for a second account, and can be cleared');
  await render({centers:[centers[1]]});
  await page.getByText('The selected center is unavailable.',{exact:true}).waitFor();
  assert.equal(await page.evaluate(()=>window.fixture.routeOptions.centerId),centers[0].id);
