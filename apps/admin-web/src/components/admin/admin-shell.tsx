@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { beginAttempt, notify, setNotificationSession } from '@/lib/notify';
 
 import { logAdminLogout } from '@/actions/admin-audit-actions';
+import { showPendingAdminWelcome } from '@/lib/admin-login-notice';
 import { createSupabaseBrowserClient } from '@/lib/supabase/client';
 import { useRouter } from 'next/navigation';
 
@@ -33,7 +34,9 @@ function GuardedAdminShell({ barangayName, adminName, adminAvatarUrl, barangayId
 
   useEffect(() => {
     const { data } = createSupabaseBrowserClient().auth.onAuthStateChange((_event, session) => {
-      setNotificationSession(session?.user.id ?? null);
+      const userId = session?.user.id ?? null;
+      setNotificationSession(userId);
+      showPendingAdminWelcome(userId);
     });
     return () => data.subscription.unsubscribe();
   }, []);

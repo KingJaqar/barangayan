@@ -195,6 +195,10 @@ export function CentersContent({
   const originRevision = origin?.revision;
   const candidateFix = location.state.pending?.fix;
   const pendingFix = candidateFix?.source === 'current' ? candidateFix : null;
+  const cachedFixPending = candidateFix?.source === 'last-known';
+  useEffect(() => {
+    if (view === 'map' && cachedFixPending) setLocationCardVisible(true);
+  }, [view, cachedFixPending]);
   const [focusCenter, setFocusCenter] = useState<LatLng | null>(null);
   const [selectedCenterId, setSelectedCenterId] = useState<string | null>(null);
   const centerPager = useRef<ScrollView>(null);

@@ -2,12 +2,13 @@
 
 import Link from 'next/link';
 import Image from 'next/image';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 
 import { logAdminLogin } from '@/actions/admin-audit-actions';
+import { setPendingAdminWelcome } from '@/lib/admin-login-notice';
 import { createSupabaseBrowserClient } from '@/lib/supabase/client';
-import { beginAttempt, notify as toast, setNotificationSession } from '@/lib/notify';
+import { beginAttempt, notify as toast } from '@/lib/notify';
 
 // Shared sign-in for both platforms — same Supabase auth the resident mobile app uses.
 // Post-login destination branches on profiles.role: admins land on /dashboard (gated by
@@ -19,6 +20,10 @@ export function AdminLoginForm({ profilePasswordNotice }: { profilePasswordNotic
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const busy = useRef(false);
+
+  useEffect(() => {
+    setPendingAdminWelcome(null);
+  }, []);
 
   async function handleSubmit(event: React.FormEvent) {
     const toastAttempt = beginAttempt('handleSubmit');
@@ -47,8 +52,7 @@ export function AdminLoginForm({ profilePasswordNotice }: { profilePasswordNotic
         .single();
 
       if (profile?.role === 'admin') {
-        setNotificationSession(signInData.user.id);
-        toast.success('Welcome back', { id: beginAttempt('admin-login') });
+        setPendingAdminWelcome(signInData.user.id);
         // Fire-and-forget — don't block redirect if audit write fails.
         logAdminLogin().catch(() => {});
         router.replace('/dashboard');

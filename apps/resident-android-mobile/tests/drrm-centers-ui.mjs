@@ -338,14 +338,18 @@ try{
  await page.evaluate(()=>{window.fixture.location={...window.fixture.location,status:'confirmation-required',pending:{fix:{lat:14.678,lng:121.118,accuracyMeters:200,deviceTimestamp:Date.now(),receivedAt:Date.now(),source:'current'},concerns:['inaccurate']}};window.render()});
  await page.getByRole('button',{name:'Use this location',exact:true}).click();assert.deepEqual(await page.evaluate(()=>window.fixture.actions.at(-1)),['confirm']);await page.getByRole('button',{name:'Discard',exact:true}).waitFor();
  await page.evaluate(()=>{window.fixture.location={...window.fixture.location,status:'denied',pending:null,canAskAgain:false};window.render()});await page.getByRole('button',{name:'Open settings',exact:true}).waitFor();
- const cachedLocation=await page.evaluate(()=>({...window.fixture.location,status:'confirmation-required',pending:{fix:{lat:14.678,lng:121.118,accuracyMeters:15,deviceTimestamp:Date.now()-19*60000,receivedAt:Date.now(),source:'last-known'},concerns:['last-known']}}));
+ const cachedLocation=await page.evaluate(()=>({...window.fixture.location,status:'confirmation-required',origin:null,pending:{fix:{lat:14.678,lng:121.118,accuracyMeters:15,deviceTimestamp:Date.now()-60_000,receivedAt:Date.now(),source:'last-known'},concerns:['last-known']}}));
  await render({location:cachedLocation});
  await page.getByRole('button',{name:'Open settings',exact:true}).waitFor({state:'hidden'});
- assert.equal(await page.getByText('Confirm your location',{exact:true}).count(),0);
+ await page.getByText(/This is your last known location/).waitFor();
+ assert.equal(await page.evaluate(()=>window.fixture.routeOptions.origin),null);
  passed.push('actual location-status pending/poor accuracy confirmation, rejection and denied-permission recovery actions');
  await page.getByRole('tab',{name:'Map',exact:true}).click();
  await page.getByRole('button',{name:'View Synthetic unknown-capacity center on map',exact:true,includeHidden:true}).waitFor({state:'detached'});
- assert.equal(await page.getByText('Confirm your location',{exact:true}).count(),0);
+ await page.getByRole('button',{name:'Use this location',exact:true}).click();
+ assert.deepEqual(await page.evaluate(()=>window.fixture.actions.at(-1)),['confirm']);
+ await unsetLocationButton.click();
+ await page.getByText(/This is your last known location/).waitFor({state:'hidden'});
  const searchCard=page.getByTestId('location-search-status');
  const loader=page.getByTestId('location-search-loader');
  const locatingState={...cachedLocation,status:'locating',pending:null,activeRequestId:1,slow:false};
@@ -405,6 +409,7 @@ try{
  assert.deepEqual(await page.evaluate(()=>window.fixture.actions.at(-1)),['locate']);
  await render({location:cachedLocation,reduced:false});
  await timeoutCard.waitFor({state:'detached'});
+ await page.getByText(/This is your last known location/).waitFor();
  passed.push('matching 48px unset, searching, and timeout pills; Stop, centered bottom GIF, and reduced motion');
  await page.evaluate(()=>{
   const edge={id:'edge-1',from:'a',to:'b',geometry:[[121.118,14.678],[121.119,14.679]],lengthMeters:100,name:'Synthetic road',pedestrianAccess:'both',stairs:false,bridge:false,sourceRef:'synthetic'};

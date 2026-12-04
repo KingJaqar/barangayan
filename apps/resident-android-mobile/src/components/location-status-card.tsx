@@ -37,8 +37,6 @@ export function LocationStatusCard({
   style?: ViewStyle;
 }) {
   const theme = useTheme();
-  if (state.pending?.fix.source === 'last-known') return null;
-
   const ready = showReady && state.status === 'ready' && state.origin?.fixSource === 'current';
   const message = describeDeviceLocation(state, 'android') ?? (ready ? {
     title: 'Your location is set', tone: 'info' as const, detail: null, busy: false, actions: [],
